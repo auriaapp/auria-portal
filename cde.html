@@ -2833,11 +2833,6 @@ async function abrirBimFederado(){
   await w.setModelosFederados(modelos, null, null, docIds);
 }
 
-// O Fragments entrega a geometria com Y para cima (convenção do three), mas o
-// IFC — e quem projeta — usa Z para cima. Sem essa tradução, uma cota de
-// pé-direito aparecia rotulada como "Y", que para o projetista é a direção
-// errada. Aqui o eixo do three vira o nome que o usuário reconhece.
-const EIXO_IFC = { x:'X', y:'Z', z:'Y' };
 
 // Configuração de visualização do BIM do CDE — salva numa chave só do
 // localStorage (cdeBimCfg) e reaplicada ao abrir cada modelo, como no App.
@@ -2849,6 +2844,8 @@ const CDE_BIM_CFG_PAD = { fundo:'escuro', grade:false, espacos:false,
 // METROS (o web-ifc normaliza a unidade do IFC na importação), então abaixo de
 // 1 m mostramos em centímetros, que é como se fala de folga e espessura em
 // obra.
+let _medMod=null;
+function medicaoMod(){ if(!_medMod) _medMod=import('./auria_medicao.js?v=2026-11-25a').catch(e=>{ _medMod=null; throw e; }); return _medMod; }
 function fmtDist(d){
   if(!isFinite(d)) return '—';
   if(d < 1) return (d*100).toFixed(1).replace('.',',')+' cm';
@@ -3951,11 +3948,14 @@ class CdeWin {
       +   '<div class="cdeWin-bim"><div class="bimLoad on">Abrindo modelo 3D…</div>'
       +     '<div class="bimTools">'
       +       '<button data-t="fit" title="Enquadrar tudo">⤢</button>'
-      +       '<button data-t="medir" title="Medir distância entre dois pontos"><svg class="ci" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.6 12.2 12.2 2.6l5.2 5.2L7.8 17.4z"/><path d="M5.6 9.2l1.6 1.6M8 6.8l2.2 2.2M10.6 4.2l1.6 1.6"/></svg></button>'
+      +       '<button data-t="medir" title="Medir: entre planos, vão, ponto a ponto, ortogonal e nível"><svg class="ci" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.6 12.2 12.2 2.6l5.2 5.2L7.8 17.4z"/><path d="M5.6 9.2l1.6 1.6M8 6.8l2.2 2.2M10.6 4.2l1.6 1.6"/></svg></button>'
       +       '<div class="bimMedeOpc">'
-      +         '<button data-t="mLivre" title="Cota livre: distância direta entre os dois pontos, mesmo inclinada">↗</button>'
-      +         '<button data-t="mEixo" class="on" title="Cota ortogonal: mede só ao longo de X, Y ou Z">⟂</button>'
-      +         '<button data-t="mNivel" title="Nível (cota Z): clique numa superfície para fixar a cota (ex.: +1,55 m)"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 3.5h18"/><path d="M5 8h14l-7 10z"/></svg></button>'
+      +         '<button data-t="m_planos" title="Entre planos: clique numa face e depois na outra; mede na perpendicular"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7 7 4.5v13L3 20z"/><path d="m17 7 4-2.5v13L17 20z"/><path d="M9 12h6M10.6 10.2 8.8 12l1.8 1.8M13.4 10.2l1.8 1.8-1.8 1.8"/></svg></button>'
+      +         '<button data-t="m_vao" title="Vão em 1 clique: da face até a face paralela à frente"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16M4 20h16"/><path d="M12 6.5v11M9.8 8.7 12 6.5l2.2 2.2M9.8 15.3l2.2 2.2 2.2-2.2"/></svg></button>'
+      +         '<button data-t="m_ponto" title="Ponto a ponto: distância direta entre dois pontos"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 17.5 17.5 6.5"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg></button>'
+      +         '<button data-t="m_orto" title="Ortogonal: perpendicular, ao longo ou vertical em relação à face do primeiro ponto"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v14h14"/><path d="M6 13h5v5"/></svg></button>'
+      +         '<button data-t="m_nivel" title="Nível (cota Z): clique numa superfície para fixar a cota (ex.: +1,55 m)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-7 10z"/></svg></button>'
+      +         '<button data-t="m_lupa" title="Lupa (L)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M10.5 8v5M8 10.5h5"/></svg></button>'
       +         '<button data-t="mLista" title="Lista de cotas (mostrar/ocultar)">☰</button>'
       +         '<button data-t="mLimpar" title="Apagar todas as cotas"><svg class="ci" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.4 5.4h13.2"/><path d="M5.6 5.4V3.8a1.2 1.2 0 0 1 1.2-1.2h6.4a1.2 1.2 0 0 1 1.2 1.2v1.6"/><path d="M5 5.4l.9 11a1.2 1.2 0 0 0 1.2 1.1h5.8a1.2 1.2 0 0 0 1.2-1.1l.9-11"/></svg></button>'
       +       '</div>'
@@ -4110,7 +4110,7 @@ class CdeWin {
     cfg('snap').addEventListener('change', (e)=>{
       const B=this.B3; if(!B) return;
       B.medida.snapOn = e.target.checked;
-      if(!e.target.checked) this.bimSnapEsconder();
+      if(B._med) B._med.faixa();
       this.bimCfgSalvar({ snap:!!e.target.checked });
       this.bimMsgDica(e.target.checked
         ? 'Trena com encaixe: gruda em vértices, arestas e faces.'
@@ -4168,9 +4168,8 @@ class CdeWin {
     andarEl.querySelector('[data-t=sobe]') .addEventListener('click', ()=>{ const B=this.B3; if(B) this.bimIrNivel(B.andar.nivel+1); });
     andarEl.querySelector('[data-t=desce]').addEventListener('click', ()=>{ const B=this.B3; if(B) this.bimIrNivel(B.andar.nivel-1); });
     andarEl.querySelector('[data-t=saiAndar]').addEventListener('click', ()=> this.bimModoAndar(false));
-    tools.querySelector('[data-t=mLivre]').addEventListener('click', ()=> this.bimMedirModo('livre'));
-    tools.querySelector('[data-t=mEixo]') .addEventListener('click', ()=> this.bimMedirModo('eixo'));
-    tools.querySelector('[data-t=mNivel]').addEventListener('click', ()=> this.bimMedirModo('nivel'));
+    ['planos','vao','ponto','orto','nivel'].forEach(k=> tools.querySelector('[data-t=m_'+k+']').addEventListener('click', ()=> this.bimMedirModo(k)));
+    tools.querySelector('[data-t=m_lupa]').addEventListener('click', ()=>{ const m=this.B3&&this.B3._med; if(m){ m.lupa(); this.bimMedirSync(); } });
     tools.querySelector('[data-t=mLista]').addEventListener('click', ()=> this.bimCotasToggle());
     tools.querySelector('[data-t=mLimpar]').addEventListener('click', ()=> this.bimLimparMedidas());
     this.bimCotasEl   = w.querySelector('.cdeWin-bim .bimCotas');
@@ -4774,17 +4773,6 @@ class CdeWin {
         dn.arrastou=true; dn.ux=e.clientX; dn.uy=e.clientY;
         this.bimCorteArrastar(dx, dy);
       });
-      // Snap da trena: hover sobre o modelo gruda em vértice/aresta/face.
-      // Throttle p/ não disparar um raycast pesado a cada pixel.
-      let medHoverT=0, medHoverBusy=false;
-      renderer.domElement.addEventListener('pointermove', async (e)=>{
-        const B=this.B3; if(!B || !B.medida.ativo || !B.medida.snapOn) return;
-        const now=performance.now(); if(medHoverBusy || now-medHoverT<40) return;
-        medHoverT=now; medHoverBusy=true;
-        try{ await this.bimMedirHover(e); }catch(_){}
-        medHoverBusy=false;
-      });
-      renderer.domElement.addEventListener('pointerleave', ()=> this.bimSnapEsconder());
       // Botão direito: gesto composto (esconder / restaurar / segurar=raio-X).
       // contextmenu bloqueado p/ o menu do navegador não aparecer.
       renderer.domElement.addEventListener('contextmenu', (e)=> e.preventDefault());
@@ -4865,7 +4853,7 @@ class CdeWin {
           }).catch(err=>console.warn('caminhar:', err));
           return;
         }
-        if(B.medida.ativo){ this.bimMedirPonto(e).catch(err=>console.warn('3D:', err)); return; }
+        if(B.medida.ativo) return;   // clique é da trena (auria_medicao.js)
         if(B.corte.ativo){
           // Só cria a seção se ainda não existe: com uma posta, o clique não
           // reposiciona (senão qualquer toque perderia o ajuste) — para mudar
@@ -4905,6 +4893,7 @@ class CdeWin {
         else                   B.renderer.render(B.scene, B.camera);
         this.bimAtualizarCotas();
         this.bimPosPins3D();
+        if(B._med) B._med.quadro();       // trena: logo depois do render
       };
       loop();
       this.bimHideMsg();
@@ -5199,6 +5188,7 @@ class CdeWin {
   bimModoCorte(lig){
     const B=this.B3; if(!B) return;
     if(lig && this.xrayOn) this.bimXrayDesligar();
+    if(lig && B.medida.ativo) this.bimModoMedir(false);   // corte e trena disputam o mesmo clique
     const C=B.corte;
     C.ativo=lig;
     const t=this.bimToolsEl;
@@ -5431,28 +5421,29 @@ class CdeWin {
     B.renderer.domElement.style.cursor = lig ? 'crosshair' : '';
     // Sair da trena NÃO apaga as cotas (ficam salvas, estilo Solibri) — só
     // descarta um 1º ponto pendente e esconde o snap.
-    if(!lig){ this.bimSnapEsconder(); this.bimDescartarPend(); }
-    else {
-      // A trena SEMPRE aciona em 90° (cota ortogonal ⟂), mesmo que a última
-      // medição tenha sido livre. É o padrão que o usuário espera em obra.
-      this.bimMedirModo('eixo');
-      this.bimMsgDica('Clique em dois pontos para medir · ↗ cota livre · ⟂ cota ortogonal · as cotas ficam salvas');
-    }
+    if(!lig){ if(B._med) B._med.ligar(false); return; }
+    // Abre no último modo usado (Entre planos na primeira vez).
+    this.bimMed().then(m=>{ if(m && this.B3===B && B.medida.ativo){ m.ligar(true); this.bimMedirSync(); } })
+      .catch(e=>{ console.warn('medição:', e); this.bimMsgDica('Não consegui abrir a medição. Recarregue a página e tente de novo.'); });
   }
-  bimMedirModo(modo){
-    const B=this.B3; if(!B) return;
-    B.medida.modo=modo;
-    const t=this.bimToolsEl;
-    t.querySelector('[data-t=mLivre]').classList.toggle('on', modo==='livre');
-    t.querySelector('[data-t=mEixo]') .classList.toggle('on', modo==='eixo');
-    const n=t.querySelector('[data-t=mNivel]'); if(n) n.classList.toggle('on', modo==='nivel');
-    // A trena inteira já usa cursor cruz (bimModoMedir) — medir e nível são cliques.
-    this.bimMsgDica(modo==='nivel'
-      ? '📐 Nível (cota Z): clique numa superfície (laje, rua…) para fixar a cota.'
-      : modo==='eixo'
-        ? 'Cota ortogonal: mede só ao longo de um eixo (X, Y ou Z do projeto).'
-        : 'Cota livre: distância direta entre os dois pontos, mesmo inclinada.');
+  // A trena vive em auria_medicao.js (módulo único do App e do CDE); baixa só quando
+  // alguém mede e fica presa à janela 3D (B3._med).
+  async bimMed(){
+    const B=this.B3; if(!B) return null; if(B._med) return B._med;
+    const m=await medicaoMod(); if(!B.vivo || this.B3!==B) return null; if(B._med) return B._med;
+    B._med=m.criarMedicao({ T:B.THREE, scene:B.scene, camera:B.camera, canvas:B.renderer.domElement, cont:this.bimWrap, renderer:B.renderer, controls:B.controls,
+      modelos:()=>B.modelos, dica:t=>this.bimMsgDica(t), mudou:()=>{ this.bimMedirSync(); this.bimRenderCotas(); },
+      encaixe:()=>B.medida.snapOn!==false, sombra:()=>!!(B.ao&&B.composer), temCorte:()=>!!B.corte.ancora,
+      nivelTexto:p=>this.bimFmtCotaZ(this.bimCotaZ(p)), marcarNivel:p=>this.bimMarcarNivel(p),
+      topo:()=>{ const r=this.bimToolsEl.getBoundingClientRect(), c=this.bimWrap.getBoundingClientRect(); return { x:Math.max(8,r.left-c.left), y:Math.max(8,r.bottom-c.top+6) }; } });
+    return B._med;
   }
+  bimMedirSync(){
+    const m=this.B3&&this.B3._med, t=this.bimToolsEl; if(!m||!t) return;
+    ['planos','vao','ponto','orto','nivel'].forEach(k=> t.querySelector('[data-t=m_'+k+']').classList.toggle('on', m.M.modo===k));
+    t.querySelector('[data-t=m_lupa]').classList.toggle('on', m.M.lupa);
+  }
+  bimMedirModo(modo){ const m=this.B3&&this.B3._med; if(!m) return; m.modo(modo); this.bimMedirSync(); }
   bimMsgDica(t){
     const d=this.bimWrap.querySelector('.bimDica'); if(d) d.textContent=t;
   }
@@ -5500,56 +5491,6 @@ class CdeWin {
       new T.MeshBasicMaterial({ color:0xE8960A, depthTest:false }));
     esf.position.copy(p); esf.renderOrder=999; B.scene.add(esf); return esf;
   }
-  bimDescartarPend(){
-    const B=this.B3; if(!B) return; const M=B.medida;
-    if(M.pend){ try{ B.scene.remove(M.pend.esf); M.pend.esf.geometry.dispose(); M.pend.esf.material.dispose(); }catch(_){} M.pend=null; }
-  }
-  async bimMedirPonto(ev){
-    const B=this.B3; if(!B) return;
-    // Usa o ponto GRUDADO (snap) se ligado e achou algo; senão cai no raycast
-    // cru da superfície.
-    let pt=null;
-    if(B.medida.snapOn){ const s=await this.bimSnap(ev); if(!B.vivo) return; if(s&&s.point) pt=s.point.clone(); }
-    if(!pt){ const h=await this.bimRaycast(ev); if(!B.vivo) return; if(h&&h.point) pt=h.point.clone(); }
-    if(!pt){ this.bimMsgDica('Clique sobre o modelo — não peguei nenhum ponto ali.'); return; }
-    const M=B.medida, T=B.THREE;
-    // Modo NÍVEL: fixa um símbolo de nível (▽) no ponto — vira uma "cota" na
-    // lista, apagável. Reusa o snap acima; não faz a medida de 2 pontos.
-    if(M.modo==='nivel'){ this.bimMarcarNivel(pt); return; }
-    // 1º ponto: guarda pendente e mostra o marcador.
-    if(!M.pend){
-      M.pend={ a:pt, esf:this.bimMkEsf(pt) };
-      this.bimMsgDica('Agora clique no segundo ponto.');
-      return;
-    }
-    // 2º ponto: fecha a medida como uma UNIDADE (apagável/ocultável).
-    const a=M.pend.a; let b=pt, rot='';
-    const esf2=this.bimMkEsf(pt);
-    if(M.modo==='eixo'){
-      // Trava a cota no eixo de maior diferença: é a medida "reta" que se
-      // espera de pé-direito, vão e afastamento, em vez da diagonal.
-      const d=new T.Vector3().subVectors(pt,a);
-      const eixo = (Math.abs(d.x)>=Math.abs(d.y) && Math.abs(d.x)>=Math.abs(d.z)) ? 'x'
-                 : (Math.abs(d.y)>=Math.abs(d.z) ? 'y' : 'z');
-      b=a.clone(); b[eixo]=pt[eixo];
-      rot=EIXO_IFC[eixo]+' ';
-      esf2.position.copy(b);   // reposiciona a 2ª bola no ponto realmente medido
-    }
-    const linha=new T.Line(
-      new T.BufferGeometry().setFromPoints([a,b]),
-      new T.LineBasicMaterial({ color:0xE8960A, depthTest:false })
-    );
-    linha.renderOrder=999; B.scene.add(linha);
-    const texto=rot+fmtDist(a.distanceTo(b));
-    const el=document.createElement('div');
-    el.className='bimCota'; el.textContent=texto;
-    this.bimWrap.appendChild(el);
-    M.medidas.push({ id:++M._seq, esferas:[M.pend.esf, esf2], linha, el,
-                     meio:a.clone().add(b).multiplyScalar(0.5), texto, visivel:true });
-    M.pend=null;
-    this.bimMsgDica('Cota adicionada. Clique em mais dois pontos para outra medida.');
-    this.bimRenderCotas();
-  }
   // Mantém os marcadores com o MESMO tamanho aparente em qualquer zoom: o raio
   // no mundo cresce com a distância à câmera, então na tela fica constante.
   bimEscalarMarcas(){
@@ -5558,10 +5499,6 @@ class CdeWin {
     const k=2*Math.tan((B.camera.fov*Math.PI/180)/2)/h*5;   // ~5 px de raio
     const esc=(m)=> m.scale.setScalar(Math.max(1e-6, B.camera.position.distanceTo(m.position)*k));
     B.medida.medidas.forEach(md=>{ if(md.visivel) md.esferas.forEach(esc); });
-    if(B.medida.pend) esc(B.medida.pend.esf);
-    // marcadores de snap (hover) também mantêm tamanho constante na tela
-    const vis=B.medida.snapVis;
-    if(vis){ [vis[0],vis[1],vis[2]].forEach(m=>{ if(m.visible) esc(m); }); }
   }
   bimLimparMedidas(){
     const B=this.B3; if(!B) return;
@@ -5572,7 +5509,7 @@ class CdeWin {
       try{ md.el.remove(); }catch(_){}
     });
     M.medidas=[];
-    this.bimDescartarPend();
+    if(B._med) B._med.limpar();
     this.bimRenderCotas();
     this.bimMsgDica('Arraste para girar · roda para zoom · clique da roda para deslocar');
   }
@@ -5597,7 +5534,7 @@ class CdeWin {
     const on = !!(B && B.medida.listaOn);
     panel.classList.toggle('on', on);
     if(!on) return;
-    const meds = B ? B.medida.medidas : [];
+    const meds = B ? B.medida.medidas.concat(B._med?B._med.lista():[]) : [];
     if(!meds.length){ list.innerHTML='<div class="vazio">Nenhuma cota ainda.</div>'; return; }
     const olhoOn='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7FB3D3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>';
     const olhoOff='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
@@ -5609,6 +5546,7 @@ class CdeWin {
       bVis.addEventListener('click', ()=> this.bimCotaVis(md.id));
       const v=document.createElement('span'); v.className='v';
       v.style.color=md.visivel?'#e2e8f0':'#64748b'; v.textContent=(md._nivel?'▽ ':'')+md.texto;
+      if(md.detalhe){ v.title=md.detalhe; const d=document.createElement('small'); d.style.cssText='display:block;color:#64748b;font-size:10.5px;line-height:1.3;overflow-wrap:anywhere'; d.textContent=md.detalhe; v.appendChild(d); }
       const bDel=document.createElement('button'); bDel.className='del'; bDel.title='Apagar'; bDel.textContent='×';
       bDel.addEventListener('click', ()=> this.bimCotaDel(md.id));
       row.appendChild(bVis); row.appendChild(v); row.appendChild(bDel);
@@ -5623,6 +5561,7 @@ class CdeWin {
   }
   bimCotaVis(id){
     const B=this.B3; if(!B) return;
+    if(String(id)[0]==='m'){ if(B._med) B._med.visivel(id); return; }
     const md=B.medida.medidas.find(m=>m.id===id); if(!md) return;
     md.visivel=!md.visivel;
     if(md.linha) md.linha.visible=md.visivel;
@@ -5632,6 +5571,7 @@ class CdeWin {
   }
   bimCotaDel(id){
     const B=this.B3; if(!B) return;
+    if(String(id)[0]==='m'){ if(B._med) B._med.remover(id); return; }
     const i=B.medida.medidas.findIndex(m=>m.id===id); if(i<0) return;
     const md=B.medida.medidas[i];
     md.esferas.forEach(o=>{ try{ B.scene.remove(o); o.geometry&&o.geometry.dispose(); o.material&&o.material.dispose(); }catch(_){} });
@@ -5764,7 +5704,7 @@ class CdeWin {
     B.luzes.hemi.intensity = c.amb;
     B.luzes.sol.intensity = c.sol; B.luzes.fill.intensity = c.sol*0.35;
     B.facesDuplas = c.faces!==false; this.bimAplicarFaces(true);
-    B.medida.snapOn = c.snap!==false; if(!B.medida.snapOn) this.bimSnapEsconder();
+    B.medida.snapOn = c.snap!==false;
     this.bimWrap.classList.toggle('semDica', c.dica===false || CDE_MOBILE.matches);
     try{ B.fragments.settings.graphicsQuality = c.gq?1:0; B.fragments.update(true).catch(()=>{}); }catch(_){}
     if(cfg){
@@ -5866,65 +5806,6 @@ class CdeWin {
       }catch(_){ /* modelo ainda carregando: ignora */ }
     }
     return melhor;
-  }
-  // ── Snap da trena (estilo Solibri) ──────────────────────────────────────
-  //  raycastWithSnapping do Fragments: prioriza vértice (POINT=0) > aresta
-  //  (LINE=1, com os dois extremos) > face (FACE=2). Gruda no ponto exato.
-  async bimSnap(ev){
-    const B=this.B3; if(!B) return null;
-    const mouse=new B.THREE.Vector2(ev.clientX, ev.clientY);
-    let melhor=null;
-    for(const x of B.modelos){
-      if(x.visivel===false) continue;
-      try{
-        const rs=await x.model.raycastWithSnapping({ camera:B.camera, mouse, dom:B.renderer.domElement, snappingClasses:[0,1,2] });
-        (rs||[]).forEach(r=>{ if(r && r.point){
-          const melhorQue = !melhor || (r.snappingClass!==melhor.snappingClass
-            ? r.snappingClass<melhor.snappingClass : (r.distance||0)<(melhor.distance||0));
-          if(melhorQue) melhor=r;
-        }});
-      }catch(_){}
-    }
-    return melhor;
-  }
-  bimSnapVis(){
-    const B=this.B3, T=B.THREE;
-    if(B.medida.snapVis) return B.medida.snapVis;
-    const mat=(c)=> new T.MeshBasicMaterial({ color:c, depthTest:false });
-    const mk=(geo,c)=>{ const m=new T.Mesh(geo,mat(c)); m.renderOrder=1000; m.visible=false; B.scene.add(m); return m; };
-    const vis={
-      0: mk(new T.BoxGeometry(1.8,1.8,1.8), 0x22c55e),   // vértice
-      1: mk(new T.OctahedronGeometry(1.2),  0x22d3ee),   // aresta
-      2: mk(new T.SphereGeometry(1,12,12),  0xE8960A),   // face
-      linha: (()=>{ const l=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(),new T.Vector3()]),
-                      new T.LineBasicMaterial({ color:0x22d3ee, depthTest:false })); l.renderOrder=1000; l.visible=false; B.scene.add(l); return l; })()
-    };
-    B.medida.snapVis=vis; return vis;
-  }
-  bimSnapEsconder(){
-    const B=this.B3; const vis=B&&B.medida&&B.medida.snapVis; if(!vis) return;
-    vis[0].visible=vis[1].visible=vis[2].visible=vis.linha.visible=false;
-    B.medida.snap=null;
-  }
-  async bimMedirHover(ev){
-    const B=this.B3; if(!B||!B.vivo||!B.medida.ativo) return;
-    if(!B.medida.snapOn){ this.bimSnapEsconder(); return; }
-    const s=await this.bimSnap(ev);
-    if(!B.vivo||!B.medida.ativo) return;
-    B.medida.snap=s;
-    const vis=this.bimSnapVis();
-    vis[0].visible=vis[1].visible=vis[2].visible=vis.linha.visible=false;
-    if(!s) return;
-    const cls=s.snappingClass|0;
-    const mk=vis[cls]||vis[2];
-    mk.position.copy(s.point); mk.visible=true;
-    if(cls===1 && s.snappedEdgeP1 && s.snappedEdgeP2){
-      const g=vis.linha.geometry, pos=g.attributes.position;
-      pos.setXYZ(0, s.snappedEdgeP1.x, s.snappedEdgeP1.y, s.snappedEdgeP1.z);
-      pos.setXYZ(1, s.snappedEdgeP2.x, s.snappedEdgeP2.y, s.snappedEdgeP2.z);
-      pos.needsUpdate=true; g.computeBoundingSphere();
-      vis.linha.visible=true;
-    }
   }
   // ── Raio-X: peça sob o cursor fica translúcida (com profundidade 1/2/3) ──
   //  Duplicado do App (bim3d.js). Mesma semântica: raycastAll → opacidade nas
@@ -6234,6 +6115,7 @@ class CdeWin {
     if(this._rcTimer){ clearTimeout(this._rcTimer); this._rcTimer=null; }
     const B=this.B3; if(!B) return;
     this.B3=null; B.vivo=false;
+    if(B._med){ try{ B._med.descartar(); }catch(_){} B._med=null; }
     if(B.raf) cancelAnimationFrame(B.raf);
     if(B.ro)  { try{ B.ro.disconnect(); }catch(_){} }
     try{ B.controls.dispose(); }catch(_){}
