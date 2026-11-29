@@ -6535,7 +6535,7 @@ function bim3d(){
   // até Ctrl+F5 nem sempre pega uma versão nova. Bumpar o `?v=` a cada
   // deploy do bim3d.js força o download. O valor bate com o comentário
   // "bim3d version" no topo do arquivo — trocar os dois juntos.
-  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-11-29a').catch(e=>{ _bim3dMod=null; throw e; });
+  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-11-29b').catch(e=>{ _bim3dMod=null; throw e; });
   return _bim3dMod;
 }
 let B3=null;   // módulo já resolvido, para as chamadas síncronas dos botões
@@ -6660,6 +6660,7 @@ async function f3dCarregar(modelos, canvas, onMsg){
       dica:       (t)=> f3dDica(t),
       pinos:      (v)=>{ f3dRenderPins(v, $('bimPinsSvg')); if(v._med) v._med.quadro(); },   // quadro() da trena: logo depois do render
       medidas:    (v)=> f3dRenderCotas(),
+      corte:      ()=> pr3dCorteMudou(),
       nivel:      (i, ns)=> f3dAndarMostraNivel(i, ns),
       // O módulo também desliga o modo caminhar por conta própria (Esc), e
       // sem este aviso o botão continuaria aceso.
@@ -7375,7 +7376,7 @@ let PR3D={ on:false, aberto:false, modo:'corte', ap:'linhas', opac:0.85, pid:nul
   folha:null, pick:null, pp:[], pq:[], pw:[], rec:null, pend:null, corteMeu:false, msg:'', carregando:false, vx:null };
 function pr3dReset(){
   try{ if(F3D && B3) B3.pranchaRemover(F3D); }catch(_){}
-  pr3dMarcasLimpar(); PR3D.on=false; PR3D.aberto=false; PR3D.pick=null; PR3D.pend=null; PR3D.pid=null; PR3D.row=null; PR3D.corteMeu=false;
+  pr3dMarcasLimpar(); PR3D.on=false; PR3D.aberto=false; PR3D.pick=null; PR3D.pend=null; PR3D.pid=null; PR3D.row=null; PR3D.corteMeu=false; PR3D.hachAntes=null;
   const p=$('pr3dPop'); if(p) p.classList.remove('on'); const b=$('f3dBtnPr'); if(b) b.classList.remove('on');
 }
 function pr3dToggle(){
@@ -7386,6 +7387,7 @@ function pr3dToggle(){
 }
 function pr3dDesligar(){
   if(PR3D.corteMeu && F3D && B3){ try{ B3.corteRemover(F3D); }catch(_){} }
+  try{ pr3dHachura(true); }catch(_){}
   pr3dReset(); renderDrawings();
 }
 function pr3dRecolher(){ PR3D.aberto=false; pr3dRender(); }
@@ -7499,20 +7501,38 @@ function pr3dT(){
   return { a:m, b:0, tx:cx.x-bx-m*uc, tz:cx.z-bz-m*vc, prov:true };
 }
 const pr3dW=(T,u,v)=>[T.a*u-T.b*v+T.tx, T.b*u+T.a*v+T.tz];
-function pr3dMontar(enquadrar){
+// Altura do plano do corte (Y do projeto) quando o corte é horizontal e guarda o de baixo;
+// null se não há corte assim. A prancha vai logo abaixo dele: acima, o próprio corte a apagaria.
+function pr3dYCorte(){
+  const C=F3D&&F3D.corte; if(!C||!C.ancora||!C.normal) return null;
+  const ny=C.inv?-C.normal.y:C.normal.y; if(ny>-0.99) return null;
+  return C.ancora.y-B3.origemProjeto(F3D)[1];
+}
+function pr3dMontar(enquadrar, soPlano){
   if(!F3D || !B3 || !PR3D.folha) return;
   const y=pr3dYProj(); if(y==null){ try{ B3.pranchaRemover(F3D); }catch(_){} return; }
   const T=pr3dT(), [u0,v0,u1,v1]=PR3D.folha.R, cs=[[u0,v0],[u1,v0],[u1,v1],[u0,v1]];
   const piso=(pr3dCotaMan()==null ? PR3D.andares.filter(a=>a.y!=null).map(a=>a.y) : [y]);
-  const ys=PR3D.modo==='piso' ? piso.map(v=>v+0.006) : [y+PR3D_ALT-0.004];
+  const yc=soPlano ? pr3dYCorte() : null;
+  const ys=PR3D.modo==='piso' ? piso.map(v=>v+0.006) : [(yc!=null?yc:y+PR3D_ALT)-0.004];
   B3.pranchaPlano(F3D, { canvas:PR3D.folha.canvas, cantos:cs.map(([u,v])=>pr3dW(T,u,v)), uv:[[0,1],[1,1],[1,0],[0,0]], ys, opac:PR3D.opac, sobre:PR3D.modo!=='piso' });
-  pr3dAplicarModo(enquadrar);
+  if(!soPlano) pr3dAplicarModo(enquadrar);
+}
+// O corte mudou (tesoura, inverter, remover): a prancha acompanha o plano, sem mexer no corte.
+function pr3dCorteMudou(){ if(PR3D.on && PR3D.folha && PR3D.modo!=='piso' && !PR3D._aplicando) pr3dMontar(false, true); }
+// Hachura do corte: preenchimento opaco por cima de tudo, tapa a prancha. Fica desligada
+// enquanto a prancha está no modo Corte/Planta e volta ao que era ao sair (pedido 2026-11-29).
+function pr3dHachura(lig){
+  if(!F3D) return;
+  if(!lig){ if(PR3D.hachAntes==null) PR3D.hachAntes=F3D.hachura!==false; F3D.hachura=false; }
+  else if(PR3D.hachAntes!=null){ F3D.hachura=PR3D.hachAntes; PR3D.hachAntes=null; if(F3D.corte&&F3D.corte.plano) B3.corteArestas(F3D).catch(()=>{}); }
+  const b=$('f3dBtnHach'); if(b) b.classList.toggle('on', F3D.hachura!==false);
 }
 function pr3dAplicarModo(enquadrar){
   const y=pr3dYProj(); if(y==null) return;
   const [bx,by,bz]=B3.origemProjeto(F3D);
-  if(PR3D.modo==='piso'){ if(PR3D.corteMeu){ try{ B3.corteRemover(F3D); }catch(_){} PR3D.corteMeu=false; } }
-  else { B3.corteHorizontal(F3D, y+by+PR3D_ALT); PR3D.corteMeu=true; }
+  if(PR3D.modo==='piso'){ if(PR3D.corteMeu){ try{ B3.corteRemover(F3D); }catch(_){} PR3D.corteMeu=false; } pr3dHachura(true); }
+  else { pr3dHachura(false); PR3D._aplicando=true; try{ B3.corteHorizontal(F3D, y+by+PR3D_ALT); }finally{ PR3D._aplicando=false; } PR3D.corteMeu=true; }
   if(PR3D.modo==='planta' && enquadrar!==false){
     const T=pr3dT(), [u0,v0,u1,v1]=PR3D.folha.R, c=pr3dW(T,(u0+u1)/2,(v0+v1)/2), lado=Math.hypot(T.a,T.b)*Math.max(u1-u0,v1-v0);
     B3.vistaDeCima(F3D, { x:c[0]+bx, y:y+by, z:c[1]+bz }, lado);

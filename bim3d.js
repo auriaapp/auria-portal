@@ -1,4 +1,4 @@
-// bim3d version: 2026-11-29a  (comentário serve p/ humanos; app.html usa o ?v= do import)
+// bim3d version: 2026-11-29b  (comentário serve p/ humanos; app.html usa o ?v= do import)
 // ============================================================================
 //  Visualizador BIM do Auria — BASE ÚNICA (CDE e App)
 //  --------------------------------------------------------------------------
@@ -3951,6 +3951,7 @@ export function corteAplicar(V){
     V.modelos.forEach(x=>{ try{ x.model.getClippingPlanesEvent=()=>[]; }catch(_){} });
     sumirAjudaCorte(V); sumirArestas(V);
     V.fragments.update(true).catch(()=>{});
+    if(V.on && V.on.corte) try{ V.on.corte(V); }catch(_){}   // quem mostra algo preso ao corte (prancha no 3D, item 156) acompanha
     return;
   }
   const n=C.normal.clone(); if(C.inv) n.negate();
@@ -3971,6 +3972,7 @@ export function corteAplicar(V){
     V.scene.add(malha); C.ajuda=malha;
   }
   V.fragments.update(true).catch(()=>{});
+  if(V.on && V.on.corte) try{ V.on.corte(V); }catch(_){}
 }
 export function corteInverter(V){ if(V.corte.ancora){ V.corte.inv=!V.corte.inv; corteAplicar(V); corteArestas(V).catch(()=>{}); } }
 // Liga/desliga só a hachura (o preenchimento da seção). As arestas laranja
