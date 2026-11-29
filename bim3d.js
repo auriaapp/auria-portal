@@ -1,4 +1,4 @@
-// bim3d version: 2026-11-15c  (comentário serve p/ humanos; app.html usa o ?v= do import)
+// bim3d version: 2026-11-29a  (comentário serve p/ humanos; app.html usa o ?v= do import)
 // ============================================================================
 //  Visualizador BIM do Auria — BASE ÚNICA (CDE e App)
 //  --------------------------------------------------------------------------
@@ -4122,6 +4122,101 @@ function sumirArestas(V){
   try{ V.scene.remove(g);
     g.traverse(o=>{ if(o.geometry)o.geometry.dispose(); if(o.material)o.material.dispose(); }); }catch(_){}
   V.corte.arestas=null;
+}
+
+// ── Prancha 2D dentro do 3D (item 156 do App) ──────────────────────────────
+//  A folha (um canvas já desenhado pelo App) vira textura de um plano horizontal.
+//  Tudo o que entra e sai daqui está em COORDENADA DO PROJETO: o mundo do three
+//  menos o recentro do Fragments (baseCoordinates, ver cotaZ). Gravar no mundo
+//  dependeria da ordem em que os modelos foram carregados.
+export function origemProjeto(V){
+  try{ const bc=V.fragments && V.fragments.baseCoordinates;
+    if(bc && bc.length>=3 && [0,1,2].every(i=>isFinite(+bc[i]))) return [+bc[0], +bc[1], +bc[2]]; }catch(_){}
+  return [0,0,0];
+}
+// o = { canvas, cantos:[[X,Z]×4] (projeto), uv:[[s,t]×4], ys:[Y do projeto, um por andar],
+//       opac, sobre (true = desenha por cima de tudo: modo corte, a folha fica no plano do corte) }
+export function pranchaPlano(V, o){
+  const T=V.THREE; pranchaRemover(V);
+  const tex=new T.CanvasTexture(o.canvas);
+  tex.colorSpace=T.SRGBColorSpace; tex.anisotropy=V.renderer.capabilities.getMaxAnisotropy();
+  // Folha quase toda transparente: sem alfa pré-multiplicado os níveis reduzidos (mipmap)
+  // viravam uma placa opaca cor de salmão vista de longe (testado no Demo, 2026-11-29).
+  tex.premultiplyAlpha=true;
+  const mat=new T.MeshBasicMaterial({ map:tex, transparent:true, premultipliedAlpha:true, opacity:o.opac!=null?o.opac:0.85, side:T.DoubleSide,
+    depthWrite:false, depthTest:!o.sobre, toneMapped:false, polygonOffset:true, polygonOffsetFactor:-4, polygonOffsetUnits:-4 });
+  const [bx,by,bz]=origemProjeto(V), g=new T.Group();
+  for(const y of (o.ys||[])){
+    const pos=[], uv=[];
+    o.cantos.forEach(([X,Z],i)=>{ pos.push(X+bx, y+by, Z+bz); uv.push(o.uv[i][0], o.uv[i][1]); });
+    const geo=new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(pos,3));
+    geo.setAttribute('uv', new T.Float32BufferAttribute(uv,2));
+    geo.setIndex([0,1,2, 0,2,3]);
+    const m=new T.Mesh(geo, mat); m.renderOrder=1001; m.raycast=()=>{};   // não atrapalha clique/medição
+    g.add(m);
+  }
+  V.scene.add(g); V._prancha={ g, tex, mat };
+  return V._prancha;
+}
+export function pranchaOpacidade(V, op){ if(V._prancha) V._prancha.mat.opacity=op; }
+export function pranchaVisivel(V, vis){ if(V._prancha) V._prancha.g.visible=!!vis; }
+export function pranchaRemover(V){
+  const P=V._prancha; if(!P) return; V._prancha=null;
+  try{ V.scene.remove(P.g); P.g.children.forEach(m=>m.geometry.dispose()); P.mat.dispose(); P.tex.dispose(); }catch(_){}
+}
+// Topo da laje dos elementos dados (por modelo) — a moda dos topos de IfcSlab em
+// baldes de 2 cm (laje + rebaixos: fica a que mais aparece). Y do MUNDO; null sem laje.
+export async function topoDaLaje(V, porMod){
+  const tops=[];
+  for(const [mi, ids] of Object.entries(porMod||{})){
+    const x=V.modelos[mi]; if(!x || !ids) continue;
+    const set=ids instanceof Set ? ids : new Set(ids); if(!set.size) continue;
+    let cat={}; try{ cat=await x.model.getItemsOfCategories([/^IFCSLAB$/]); }catch(_){}
+    const lj=Object.values(cat||{}).flat().filter(id=>set.has(id)); if(!lj.length) continue;
+    const m=await _boxesCacheadas(V, +mi, x, lj);
+    lj.forEach(id=>{ const b=m.get(id); if(b && isFinite(b.max.y)) tops.push(b.max.y); });
+  }
+  if(!tops.length) return null;
+  const h=new Map(); tops.forEach(y=>{ const k=Math.round(y*50); h.set(k,(h.get(k)||0)+1); });
+  let kb=null, n=0; h.forEach((c,k)=>{ if(c>n){ n=c; kb=k; } });
+  const sel=tops.filter(y=>Math.abs(y*50-kb)<=1);
+  return sel.reduce((a,b)=>a+b,0)/sel.length;
+}
+// Corte horizontal na altura y (mundo), sem a placa laranja de ajuda: o que fica é o de baixo.
+export function corteHorizontal(V, y){
+  const T=V.THREE, C=V.corte;
+  C.ancora=new T.Vector3(V.controls.target.x, y, V.controls.target.z);
+  C.normal=new T.Vector3(0,-1,0); C.inv=false; C.mostrarAjuda=false;
+  corteAplicar(V); corteArestas(V).catch(()=>{});
+}
+// Câmera olhando de cima para o ponto (mundo), enquadrando 'lado' metros.
+export function vistaDeCima(V, centro, lado){
+  const T=V.THREE, dist=Math.max(5, (lado||40)*0.5/Math.tan((V.camera.fov*Math.PI/180)/2)*1.15);
+  V.camera.position.set(centro.x, centro.y+dist, centro.z+dist*0.001);
+  V.camera.far=Math.max(V.camera.far, dist*4); V.camera.near=Math.max(V.camera.far/8000, 0.02); V.camera.updateProjectionMatrix();
+  V.controls.target.copy(new T.Vector3(centro.x, centro.y, centro.z)); V.controls.update();
+  V.fragments.update(true).catch(()=>{});
+}
+// Ponto com ímã para o alinhamento. Com corte: vértice mais perto do contorno da
+// seção (canto de pilar/parede cortada) a até raioPx do cursor. Sem corte (ou sem
+// vértice perto): snap do Fragments, vértice > aresta > face. Devolve ponto do MUNDO.
+export async function pontoComIma(V, ev, raioPx){
+  const R=raioPx||14, g=V.corte && V.corte.arestas, r=V.canvas.getBoundingClientRect();
+  if(r.width<2 || r.height<2) return null;                  // 3D escondido (layout de celular): não há onde mirar
+  if(g){
+    const T=V.THREE, mx=ev.clientX-r.left, my=ev.clientY-r.top;
+    const p=new T.Vector3(), q=new T.Vector3(); let best=null, bd=R*R;
+    g.updateMatrixWorld(true);
+    g.traverse(o=>{ if(!o.isLineSegments) return; const a=o.geometry && o.geometry.attributes.position; if(!a) return;
+      for(let i=0;i<a.count;i++){ p.fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld); q.copy(p).project(V.camera); if(q.z>1 || q.x<-1 || q.x>1 || q.y<-1 || q.y>1) continue;   // só o que está na tela
+        const sx=(q.x*.5+.5)*r.width, sy=(-q.y*.5+.5)*r.height, d=(sx-mx)*(sx-mx)+(sy-my)*(sy-my);
+        if(d<bd){ bd=d; best=p.clone(); } } });
+    if(best) return { p:best, ima:'corte' };
+  }
+  const s=await melhorSnap(V, ev);
+  if(s && s.point) return { p:s.point.clone(), ima:s.snappingClass===0?'vertice':s.snappingClass===1?'aresta':'face' };
+  return null;
 }
 
 // ── Caminhar ───────────────────────────────────────────────────────────────
