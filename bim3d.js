@@ -1,4 +1,4 @@
-// bim3d version: 2026-11-29b  (comentário serve p/ humanos; app.html usa o ?v= do import)
+// bim3d version: 2026-11-30a  (comentário serve p/ humanos; app.html usa o ?v= do import)
 // ============================================================================
 //  Visualizador BIM do Auria — BASE ÚNICA (CDE e App)
 //  --------------------------------------------------------------------------
@@ -4137,16 +4137,21 @@ export function origemProjeto(V){
   return [0,0,0];
 }
 // o = { canvas, cantos:[[X,Z]×4] (projeto), uv:[[s,t]×4], ys:[Y do projeto, um por andar],
-//       opac, sobre (true = desenha por cima de tudo: modo corte, a folha fica no plano do corte) }
+//       opac, sobre (true = desenha por cima de tudo: modo corte, a folha fica no plano do corte),
+//       chave ('base' = a folha inteira; 'det' = quadro de detalhe da área visível, por cima),
+//       mipmaps (níveis prontos, ex.: que preservam linha fina vista de longe), semMip (detalhe: sem níveis) }
+const _PR_CH={ base:'_prancha', det:'_pranchaDet' };
 export function pranchaPlano(V, o){
-  const T=V.THREE; pranchaRemover(V);
+  const T=V.THREE, ch=o.chave==='det'?'det':'base'; pranchaRemover(V, ch);
   const tex=new T.CanvasTexture(o.canvas);
   tex.colorSpace=T.SRGBColorSpace; tex.anisotropy=V.renderer.capabilities.getMaxAnisotropy();
   // Folha quase toda transparente: sem alfa pré-multiplicado os níveis reduzidos (mipmap)
   // viravam uma placa opaca cor de salmão vista de longe (testado no Demo, 2026-11-29).
   tex.premultiplyAlpha=true;
+  if(o.mipmaps && o.mipmaps.length>1){ tex.mipmaps=o.mipmaps; tex.generateMipmaps=false; }
+  else if(o.semMip){ tex.generateMipmaps=false; tex.minFilter=T.LinearFilter; }
   const mat=new T.MeshBasicMaterial({ map:tex, transparent:true, premultipliedAlpha:true, opacity:o.opac!=null?o.opac:0.85, side:T.DoubleSide,
-    depthWrite:false, depthTest:!o.sobre, toneMapped:false, polygonOffset:true, polygonOffsetFactor:-4, polygonOffsetUnits:-4 });
+    depthWrite:false, depthTest:!o.sobre, toneMapped:false, polygonOffset:true, polygonOffsetFactor:ch==='det'?-6:-4, polygonOffsetUnits:ch==='det'?-6:-4 });
   const [bx,by,bz]=origemProjeto(V), g=new T.Group();
   for(const y of (o.ys||[])){
     const pos=[], uv=[];
@@ -4155,17 +4160,19 @@ export function pranchaPlano(V, o){
     geo.setAttribute('position', new T.Float32BufferAttribute(pos,3));
     geo.setAttribute('uv', new T.Float32BufferAttribute(uv,2));
     geo.setIndex([0,1,2, 0,2,3]);
-    const m=new T.Mesh(geo, mat); m.renderOrder=1001; m.raycast=()=>{};   // não atrapalha clique/medição
+    const m=new T.Mesh(geo, mat); m.renderOrder=ch==='det'?1002:1001; m.raycast=()=>{};   // não atrapalha clique/medição
     g.add(m);
   }
-  V.scene.add(g); V._prancha={ g, tex, mat };
-  return V._prancha;
+  V.scene.add(g); V[_PR_CH[ch]]={ g, tex, mat };
+  return V[_PR_CH[ch]];
 }
-export function pranchaOpacidade(V, op){ if(V._prancha) V._prancha.mat.opacity=op; }
-export function pranchaVisivel(V, vis){ if(V._prancha) V._prancha.g.visible=!!vis; }
-export function pranchaRemover(V){
-  const P=V._prancha; if(!P) return; V._prancha=null;
-  try{ V.scene.remove(P.g); P.g.children.forEach(m=>m.geometry.dispose()); P.mat.dispose(); P.tex.dispose(); }catch(_){}
+// Sem chave: vale para a folha e para o detalhe.
+const _prChs=ch=>ch ? [ch] : ['base','det'];
+export function pranchaOpacidade(V, op, ch){ _prChs(ch).forEach(c=>{ const P=V[_PR_CH[c]]; if(P) P.mat.opacity=op; }); }
+export function pranchaVisivel(V, vis, ch){ _prChs(ch).forEach(c=>{ const P=V[_PR_CH[c]]; if(P) P.g.visible=!!vis; }); }
+export function pranchaRemover(V, ch){
+  _prChs(ch).forEach(c=>{ const k=_PR_CH[c], P=V[k]; if(!P) return; V[k]=null;
+    try{ V.scene.remove(P.g); P.g.children.forEach(m=>m.geometry.dispose()); P.mat.dispose(); P.tex.dispose(); }catch(_){} });
 }
 // Topo da laje dos elementos dados (por modelo) — a moda dos topos de IfcSlab em
 // baldes de 2 cm (laje + rebaixos: fica a que mais aparece). Y do MUNDO; null sem laje.
@@ -4174,8 +4181,9 @@ export async function topoDaLaje(V, porMod){
   for(const [mi, ids] of Object.entries(porMod||{})){
     const x=V.modelos[mi]; if(!x || !ids) continue;
     const set=ids instanceof Set ? ids : new Set(ids); if(!set.size) continue;
-    let cat={}; try{ cat=await x.model.getItemsOfCategories([/^IFCSLAB$/]); }catch(_){}
-    const lj=Object.values(cat||{}).flat().filter(id=>set.has(id)); if(!lj.length) continue;
+    // Lajes do modelo lidas uma vez (o grupo TIP pede 46 andares seguidos: eram 92 consultas, 17 s)
+    if(!x._lajes){ let cat={}; try{ cat=await x.model.getItemsOfCategories([/^IFCSLAB$/]); }catch(_){} x._lajes=Object.values(cat||{}).flat(); }
+    const lj=x._lajes.filter(id=>set.has(id)); if(!lj.length) continue;
     const m=await _boxesCacheadas(V, +mi, x, lj);
     lj.forEach(id=>{ const b=m.get(id); if(b && isFinite(b.max.y)) tops.push(b.max.y); });
   }

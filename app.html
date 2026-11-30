@@ -6554,7 +6554,7 @@ function bim3d(){
   // até Ctrl+F5 nem sempre pega uma versão nova. Bumpar o `?v=` a cada
   // deploy do bim3d.js força o download. O valor bate com o comentário
   // "bim3d version" no topo do arquivo — trocar os dois juntos.
-  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-11-29b').catch(e=>{ _bim3dMod=null; throw e; });
+  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-11-30a').catch(e=>{ _bim3dMod=null; throw e; });
   return _bim3dMod;
 }
 let B3=null;   // módulo já resolvido, para as chamadas síncronas dos botões
@@ -7395,8 +7395,9 @@ const PR3D_ALT=1.2, PR3D_ESC50=50*0.0254/72;
 let PR3D={ on:false, aberto:false, modo:'corte', ap:'linhas', opac:0.85, pid:null, row:null, pav:null, pavOrig:'', andares:[], andar:0,
   folha:null, pick:null, pp:[], pq:[], pw:[], rec:null, pend:null, corteMeu:false, msg:'', carregando:false, vx:null };
 function pr3dReset(){
+  pr3dDetLimpar(); if(PR3D_DET.raf){ cancelAnimationFrame(PR3D_DET.raf); PR3D_DET.raf=0; }
   try{ if(F3D && B3) B3.pranchaRemover(F3D); }catch(_){}
-  pr3dMarcasLimpar(); PR3D.on=false; PR3D.aberto=false; PR3D.pick=null; PR3D.pend=null; PR3D.pid=null; PR3D.row=null; PR3D.corteMeu=false; PR3D.hachAntes=null;
+  pr3dMarcasLimpar(); PR3D.her=null; PR3D.on=false; PR3D.aberto=false; PR3D.pick=null; PR3D.pend=null; PR3D.pid=null; PR3D.row=null; PR3D.corteMeu=false; PR3D.hachAntes=null;
   const p=$('pr3dPop'); if(p){ p.classList.remove('on'); auPopSoltar(p); } const b=$('f3dBtnPr'); if(b) b.classList.remove('on');
 }
 function pr3dToggle(){
@@ -7426,9 +7427,11 @@ async function pr3dCarregar(){
     const emp=EMP&&EMP.id;
     const { data:row }=await sb.from('prancha_modelo_auria').select('*').eq('empreendimento_id',emp).eq('prancha_id',PRANCHA.id).maybeSingle();
     if(PRANCHA.id!==PR3D.pid) return;
-    PR3D.row=row||null; PR3D.rec=row&&row.recorte||null;
+    PR3D.row=row||null; PR3D.rec=row&&row.recorte||null; PR3D.her=null;
+    if(!row){ try{ PR3D.her=await pr3dHerdar(PRANCHA.id); }catch(e){ console.warn('prancha no 3D, herança:',e); } if(PRANCHA.id!==PR3D.pid) return; }
     PR3D.pav=null; PR3D.pavOrig='';
     if(row && row.pavimento_id){ PR3D.pav=(CDE_PAVS||[]).find(p=>p.id===row.pavimento_id)||null; if(PR3D.pav) PR3D.pavOrig='gravado'; }
+    else if(PR3D.her && PR3D.her.pavimento_id){ PR3D.pav=(CDE_PAVS||[]).find(p=>p.id===PR3D.her.pavimento_id)||null; if(PR3D.pav) PR3D.pavOrig='via'; }
     if(!PR3D.pav){ const d=await pr3dPavDetectar(); PR3D.pav=d.pav; PR3D.pavOrig=d.orig; }
     await pr3dAndares();
     PR3D.msg='';
@@ -7436,6 +7439,41 @@ async function pr3dCarregar(){
     pr3dMontar(true);
   }catch(e){ console.warn('prancha no 3D:',e); PR3D.msg='Não consegui trazer a prancha: '+(e.message||e); }
   finally{ PR3D.carregando=false; pr3dRender(); }
+}
+// Herança (F2, decisão 5A): esta prancha não foi alinhada ao modelo, mas tem par do item 153
+// com uma que foi. Folha desta → folha da outra (semelhança do par, _geoT) → modelo (a gravada
+// da outra). Fica com o selo "Via … · Confira" até a pessoa confirmar ("Está certo") ou alinhar.
+async function pr3dHerdar(pid){
+  const emp=EMP&&EMP.id, me=pageWH(LAYERS[0].page); if(!emp) return null;
+  const { data:pars }=await sb.from('camada_par_auria').select('*').eq('empreendimento_id',emp).or('base_id.eq.'+pid+',prancha_id.eq.'+pid);
+  if(!pars || !pars.length) return null;
+  const outros=[...new Set(pars.map(d=>d.base_id===pid?d.prancha_id:d.base_id))];
+  const { data:rows }=await sb.from('prancha_modelo_auria').select('*').eq('empreendimento_id',emp).in('prancha_id',outros).order('atualizado_em',{ascending:false});
+  if(!rows || !rows.length) return null;
+  const { data:prs }=await sb.from('pranchas_auria').select('id,codigo,arquivo_nome,width_pts,height_pts').in('id',rows.map(r=>r.prancha_id));
+  const G=d=>({ x:+d.offset_x||0, y:+d.offset_y||0, s:+d.scale||1, r:+d.rotation||0 });
+  for(const r of rows){
+    const q=(prs||[]).find(x=>x.id===r.prancha_id);
+    const dq=r.w&&r.h ? { w:+r.w, h:+r.h } : q&&q.width_pts ? { w:+q.width_pts, h:+q.height_pts } : null; if(!dq) continue;
+    const d1=pars.find(d=>d.base_id===r.prancha_id && d.prancha_id===pid), d2=pars.find(d=>d.base_id===pid && d.prancha_id===r.prancha_id);
+    let M=null;   // ponto da folha desta → ponto da folha da outra
+    if(d1 && _geoSa(G(d1))) M=_geoT(G(d1), d1.base_w?{ w:+d1.base_w, h:+d1.base_h }:dq, d1.w?{ w:+d1.w, h:+d1.h }:me);
+    else if(d2 && _geoSa(G(d2))) M=_geoInv(_geoT(G(d2), d2.base_w?{ w:+d2.base_w, h:+d2.base_h }:me, d2.w?{ w:+d2.w, h:+d2.h }:dq));
+    if(!M) continue;
+    const A={ a:+r.a, b:+r.b }, T={ a:A.a*M.a-A.b*M.b, b:A.b*M.a+A.a*M.b, tx:A.a*M.x-A.b*M.y+(+r.tx), tz:A.b*M.x+A.a*M.y+(+r.tz) };
+    const nome=q ? (q.codigo || String(q.arquivo_nome||'').replace(/\.pdf$/i,'')) : 'outra prancha';
+    return { T, viaId:r.prancha_id, viaCod:nome, pavimento_id:r.pavimento_id };
+  }
+  return null;
+}
+async function pr3dConfirmarHer(){
+  const H=PR3D.her; if(!H || !pr3dPode()) return;
+  const { w, h }=PR3D.folha, T=H.T;
+  const row={ empreendimento_id:EMP.id, prancha_id:PRANCHA.id, pavimento_id:PR3D.pav?PR3D.pav.id:null, a:T.a, b:T.b, tx:T.tx, tz:T.tz, w, h,
+    recorte:PR3D.rec, cota:pr3dCotaMan(), residuo_cm:null, pontos:null, atualizado_em:new Date().toISOString(), atualizado_por:USER.id };
+  const { error }=await sb.from('prancha_modelo_auria').upsert(row,{ onConflict:'empreendimento_id,prancha_id' });
+  if(error){ rvAviso('Não consegui gravar: '+(error.message||error)); return; }
+  PR3D.row=row; PR3D.her=null; PR3D.pavOrig=PR3D.pav?'gravado':''; pr3dRender(); rvAviso('Posição da prancha confirmada.');
 }
 // Pavimento da prancha: vínculo do upload (cde_documento_pavimento_auria) → token
 // "local" do código → apelido do pavimento (pav_apelido_auria, item 152).
@@ -7463,8 +7501,11 @@ async function pr3dAndares(){
   if(!alvo.length) return;
   let mapas=[]; try{ mapas=await mapaIdPav(); }catch(_){}
   const [,by]=B3.origemProjeto(F3D);
+  // peças de cada pavimento, por modelo, numa passada só (grupo TIP = dezenas de andares)
+  const ids=new Map(alvo.map(a=>[a.id,{}]));
+  mapas.forEach((m,mi)=>{ if(m) m.forEach((pid,id)=>{ const pm=ids.get(pid); if(pm) (pm[mi]||(pm[mi]=new Set())).add(id); }); });
   for(const a of alvo){
-    const porMod={}; mapas.forEach((m,mi)=>{ if(!m) return; const s=new Set(); m.forEach((pid,id)=>{ if(pid===a.id) s.add(id); }); if(s.size) porMod[mi]=s; });
+    const porMod=ids.get(a.id);
     let y=null, orig='laje'; try{ y=await B3.topoDaLaje(F3D, porMod); }catch(_){}
     if(y!=null) y-=by;
     else { y=await pr3dElevAndar(a); orig='andar'; }   // andar sem laje (subsolo sobre o terreno): Elevation do IfcBuildingStorey
@@ -7486,35 +7527,128 @@ async function pr3dElevAndar(pav){
 // Cota manual (digitada agora ou gravada) vale para pavimento simples; no grupo vale o andar.
 function pr3dCotaMan(){ if(PR3D.pav && PR3D.pav.tipo==='grupo') return null; if(PR3D.cotaMan!=null) return PR3D.cotaMan; return PR3D.row && PR3D.row.cota!=null ? +PR3D.row.cota : null; }
 function pr3dYProj(){ const c=pr3dCotaMan(); if(c!=null) return c; const a=PR3D.andares[PR3D.andar]; return a && a.y!=null ? a.y : null; }
-// Folha → canvas (só a área do recorte, lado maior 4096 px; 2048 no celular).
+// Desenha a região R (pontos da folha) da prancha base no canvas c, na escala k.
+// Folha branca: o branco é pintado aqui, no canvas inteiro. O fundo do pdf.js tem o tamanho
+// do canvas mas nasce na origem da folha deslocada pelo recorte, e deixava sem branco uma
+// faixa à direita e outra embaixo (do tamanho do deslocamento). Por isso o render é transparente.
 // O pdf.js desenha um pedaço por quadro (requestAnimationFrame) e o laço do 3D ocupa cada
-// quadro: com dois modelos abertos uma prancha de 740 mil operações levava minutos. Por
-// isso o 3D pausa enquanto a folha vira textura. Devolve false se outra chamada a substituiu.
+// quadro: com dois modelos abertos uma prancha de 740 mil operações levava minutos. Por isso
+// o 3D pausa enquanto a folha inteira vira textura; o quadro de detalhe (det) não pausa, é
+// refinamento. Um pedido novo do mesmo tipo cancela o anterior. Devolve false se cancelado.
+async function pr3dDesenhar(c, R, k, det){
+  const page=LAYERS[0].page, x=c.getContext('2d'), linhas=PR3D.ap==='linhas', dono=det?PR3D_DET:PR3D;
+  if(!linhas){ x.fillStyle='#FFFFFF'; x.fillRect(0,0,c.width,c.height); }
+  x.save(); x.translate(-R[0]*k, -R[1]*k);
+  const fim=linhas?auHachuraLeve(x,k):null;
+  if(dono._rt){ try{ dono._rt.cancel(); }catch(_){} }
+  const V3=F3D, pausa=!det && !!(V3 && !V3.pausado); if(pausa) V3.pausado=true;
+  let rt=null;
+  try{ rt=page.render({ canvasContext:x, viewport:page.getViewport({scale:k}), background:'rgba(0,0,0,0)' }); dono._rt=rt; await rt.promise; }
+  catch(e){ if(e && e.name==='RenderingCancelledException') return false; throw e; }
+  finally{ if(fim) fim(); x.restore(); if(dono._rt===rt) dono._rt=null; if(pausa && V3) V3.pausado=false; }
+  if(linhas){ x.globalCompositeOperation='source-in'; x.fillStyle=discCor(PRANCHA&&PRANCHA.disciplina)||'#3B82F6'; x.fillRect(0,0,c.width,c.height); x.globalCompositeOperation='source-over'; }
+  return true;
+}
+// Folha inteira → canvas (só a área do recorte, lado maior 4096 px; 2048 no celular).
 async function pr3dFolha(){
   const L=LAYERS[0], page=L.page, { w, h }=pageWH(page);
   const R=PR3D.rec&&PR3D.rec.length===4 ? PR3D.rec : [0,0,w,h];
   const lado=APP_MOBILE.matches?2048:4096, k=lado/Math.max(R[2]-R[0], R[3]-R[1]);
   const c=document.createElement('canvas'); c.width=Math.max(2,Math.round((R[2]-R[0])*k)); c.height=Math.max(2,Math.round((R[3]-R[1])*k));
-  const x=c.getContext('2d'), linhas=PR3D.ap==='linhas';
-  // Folha branca: o branco é pintado aqui, no canvas inteiro. O fundo do pdf.js tem o tamanho
-  // do canvas mas nasce na origem da folha deslocada pelo recorte, e deixava sem branco uma
-  // faixa à direita e outra embaixo (do tamanho do deslocamento). Por isso o render é transparente.
-  if(!linhas){ x.fillStyle='#FFFFFF'; x.fillRect(0,0,c.width,c.height); }
-  x.save(); x.translate(-R[0]*k, -R[1]*k);
-  const fim=linhas?auHachuraLeve(x,k):null;
-  if(PR3D._rt){ try{ PR3D._rt.cancel(); }catch(_){} }
-  const V3=F3D, pausa=!!(V3 && !V3.pausado); if(pausa) V3.pausado=true;
-  let rt=null;
-  try{ rt=page.render({ canvasContext:x, viewport:page.getViewport({scale:k}), background:'rgba(0,0,0,0)' }); PR3D._rt=rt; await rt.promise; }
-  catch(e){ if(e && e.name==='RenderingCancelledException') return false; throw e; }
-  finally{ if(fim) fim(); x.restore(); if(PR3D._rt===rt) PR3D._rt=null; if(pausa && V3) V3.pausado=false; }
-  if(linhas){ x.globalCompositeOperation='source-in'; x.fillStyle=discCor(PRANCHA&&PRANCHA.disciplina)||'#3B82F6'; x.fillRect(0,0,c.width,c.height); x.globalCompositeOperation='source-over'; }
-  PR3D.folha={ canvas:c, R, w, h, mb:Math.round(c.width*c.height*4*1.33/1e6) };
+  pr3dDetLimpar();
+  if(await pr3dDesenhar(c, R, k, false)===false) return false;
+  const mips=PR3D.ap==='linhas' ? pr3dMipsLinha(c) : null;
+  PR3D.folha={ canvas:c, R, w, h, k, mips, mb:Math.round(c.width*c.height*4*1.33/1e6) };
 }
-// Semelhança em uso: a calculada agora → a gravada → provisória (calibragem, no centro do modelo).
+// Níveis reduzidos (mipmap) que preservam a linha: cada pixel do nível de baixo fica com o de
+// maior alfa do bloco 2×2 (no "Só linhas" tudo tem a mesma cor). Com a média comum, vista de
+// longe a linha fina se diluía no transparente em volta até sumir.
+function pr3dMipsLinha(c){
+  const out=[c]; let w=c.width, h=c.height, src=c.getContext('2d').getImageData(0,0,w,h).data;
+  while(w>1 || h>1){
+    const nw=Math.max(1,w>>1), nh=Math.max(1,h>>1), cv=document.createElement('canvas'); cv.width=nw; cv.height=nh;
+    const g=cv.getContext('2d'), img=g.createImageData(nw,nh), d=img.data;
+    for(let y=0;y<nh;y++){ const y0=Math.min(h-1,y*2), y1=Math.min(h-1,y*2+1);
+      for(let x=0;x<nw;x++){ const x0=Math.min(w-1,x*2), x1=Math.min(w-1,x*2+1);
+        let b=(y0*w+x0)*4, t=(y0*w+x1)*4; if(src[t+3]>src[b+3]) b=t;
+        t=(y1*w+x0)*4; if(src[t+3]>src[b+3]) b=t;
+        t=(y1*w+x1)*4; if(src[t+3]>src[b+3]) b=t;
+        const o=(y*nw+x)*4; d[o]=src[b]; d[o+1]=src[b+1]; d[o+2]=src[b+2]; d[o+3]=src[b+3]; } }
+    g.putImageData(img,0,0); out.push(cv); src=d; w=nw; h=nh;
+  }
+  return out;
+}
+// ── Quadro de detalhe (F2): ao parar a câmera, a área visível da folha é redesenhada na
+// resolução da tela, por cima da folha inteira (mesmo padrão do 2D: só o que aparece).
+// Enquanto a vista cabe no detalhe a folha inteira some (não soma transparência nem borrão);
+// saiu dele, volta a folha inteira até o próximo quadro. Só no computador (decisão 8A).
+let PR3D_DET={ raf:0, cam:'', parado:0, feito:'', R:null, k:0, ocup:false, _rt:null };
+function pr3dDetLimpar(){
+  if(PR3D_DET._rt){ try{ PR3D_DET._rt.cancel(); }catch(_){} PR3D_DET._rt=null; }
+  PR3D_DET.R=null; PR3D_DET.feito=''; PR3D_DET.cam='';
+  try{ if(F3D && B3){ B3.pranchaRemover(F3D,'det'); B3.pranchaVisivel(F3D,true,'base'); } }catch(_){}
+}
+function pr3dDetLoop(){
+  if(PR3D_DET.raf) return;
+  const passo=()=>{ if(!PR3D.on || !F3D || !PR3D.folha){ PR3D_DET.raf=0; return; } PR3D_DET.raf=requestAnimationFrame(passo);
+    if(APP_MOBILE.matches) return;   // celular: sem detalhe; o laço segue vivo caso a tela vire computador
+    try{ pr3dDetQuadro(); }catch(e){ console.warn('detalhe da prancha:',e); } };
+  PR3D_DET.raf=requestAnimationFrame(passo);
+}
+function pr3dDetQuadro(){
+  const C=F3D.camera, t=F3D.controls.target, agora=performance.now();
+  const sig=[C.position.x,C.position.y,C.position.z,t.x,t.y,t.z].map(v=>v.toFixed(3)).join(',')+'|'+F3D.canvas.clientWidth+'x'+F3D.canvas.clientHeight;
+  if(sig!==PR3D_DET.cam){ PR3D_DET.cam=sig; PR3D_DET.parado=agora; pr3dDetBase(); return; }
+  if(agora-PR3D_DET.parado<150 || PR3D_DET.feito===sig || PR3D_DET.ocup || PR3D.pick) return;
+  PR3D_DET.feito=sig; pr3dDetRender(sig).catch(e=>console.warn('detalhe da prancha:',e));
+}
+// Plano da folha que a câmera olha (Y do projeto): o único no corte; no piso, o andar mais perto do alvo.
+function pr3dYPlano(){
+  const ys=PR3D.ysPlano||[]; if(ys.length<2) return ys[0];
+  const ty=F3D.controls.target.y-B3.origemProjeto(F3D)[1]; return ys.reduce((a,b)=>Math.abs(b-ty)<Math.abs(a-ty)?b:a);
+}
+// Área da folha (pontos) que aparece na tela e quantos pixels da tela cabem num ponto da folha.
+function pr3dDetVisivel(){
+  const yP=pr3dYPlano(); if(yP==null) return null;
+  const T=pr3dT(), TH=F3D.THREE, [bx,by,bz]=B3.origemProjeto(F3D), y=yP+by, q=T.a*T.a+T.b*T.b;
+  const ray=new TH.Raycaster(), pl=new TH.Plane(new TH.Vector3(0,1,0), -y), hit=new TH.Vector3();
+  const inv=(X,Z)=>{ const x=X-bx-T.tx, z=Z-bz-T.tz; return [(T.a*x+T.b*z)/q, (-T.b*x+T.a*z)/q]; };
+  let u0=1e9, v0=1e9, u1=-1e9, v1=-1e9, n=0;
+  for(let i=0;i<=6;i++) for(let j=0;j<=6;j++){ ray.setFromCamera(new TH.Vector2(i/3-1, j/3-1), F3D.camera); if(!ray.ray.intersectPlane(pl,hit)) continue;
+    const [u,v]=inv(hit.x,hit.z); n++; u0=Math.min(u0,u); u1=Math.max(u1,u); v0=Math.min(v0,v); v1=Math.max(v1,v); }
+  if(n<4) return null;
+  ray.setFromCamera(new TH.Vector2(0,0), F3D.camera); if(!ray.ray.intersectPlane(pl,hit)) return null;
+  const d=F3D.camera.position.distanceTo(hit), H=F3D.canvas.clientHeight||1, pxM=H/(2*d*Math.tan(F3D.camera.fov*Math.PI/360));
+  return { R:[u0,v0,u1,v1], pxPt:pxM*Math.sqrt(q)*Math.min(2, devicePixelRatio||1) };
+}
+function pr3dDetBase(){
+  const D=PR3D_DET.R; if(!D || !PR3D.folha) return;
+  const v=pr3dDetVisivel(), F=PR3D.folha.R;
+  const dentro=!!v && Math.max(v.R[0],F[0])>=D[0]-1 && Math.max(v.R[1],F[1])>=D[1]-1 && Math.min(v.R[2],F[2])<=D[2]+1 && Math.min(v.R[3],F[3])<=D[3]+1;
+  B3.pranchaVisivel(F3D, !dentro, 'base'); B3.pranchaVisivel(F3D, dentro, 'det');
+}
+async function pr3dDetRender(sig){
+  const v=pr3dDetVisivel(), F=PR3D.folha; if(!v || !F) return;
+  if(v.pxPt<=F.k*1.25){ if(PR3D_DET.R){ B3.pranchaRemover(F3D,'det'); PR3D_DET.R=null; } B3.pranchaVisivel(F3D,true,'base'); return; }   // a folha inteira já basta
+  let [u0,v0,u1,v1]=v.R; const mu=(u1-u0)*0.3, mv=(v1-v0)*0.3;
+  u0=Math.max(F.R[0],u0-mu); v0=Math.max(F.R[1],v0-mv); u1=Math.min(F.R[2],u1+mu); v1=Math.min(F.R[3],v1+mv);
+  if(u1-u0<4 || v1-v0<4) return;
+  let k=v.pxPt; const MAXL=4096; if(Math.max(u1-u0,v1-v0)*k>MAXL) k=MAXL/Math.max(u1-u0,v1-v0);
+  if(k<=F.k*1.1) return;   // não ficaria mais nítido que a folha inteira
+  const c=document.createElement('canvas'); c.width=Math.max(2,Math.round((u1-u0)*k)); c.height=Math.max(2,Math.round((v1-v0)*k));
+  PR3D_DET.ocup=true;
+  try{
+    if(await pr3dDesenhar(c,[u0,v0,u1,v1],k,true)===false || !PR3D.on || PR3D.folha!==F) return;
+    const T=pr3dT(), cs=[[u0,v0],[u1,v0],[u1,v1],[u0,v1]];
+    B3.pranchaPlano(F3D, { chave:'det', canvas:c, cantos:cs.map(([u,v])=>pr3dW(T,u,v)), uv:[[0,1],[1,1],[1,0],[0,0]], ys:PR3D.ysPlano, opac:PR3D.opac, sobre:PR3D.modo!=='piso', semMip:true });
+    PR3D_DET.R=[u0,v0,u1,v1]; PR3D_DET.k=k; pr3dDetBase();
+  } finally{ PR3D_DET.ocup=false; }
+}
+// Semelhança em uso: a calculada agora → a gravada → a herdada pelo par (F2) → provisória (calibragem, no centro do modelo).
 function pr3dT(){
   if(PR3D.pend) return PR3D.pend.T;
   const r=PR3D.row; if(r) return { a:+r.a, b:+r.b, tx:+r.tx, tz:+r.tz };
+  if(PR3D.her) return PR3D.her.T;
   const F=PR3D.folha, m=(typeof TRENA!=='undefined'&&TRENA.m_por_pt)||PR3D_ESC50, [bx,,bz]=B3.origemProjeto(F3D);
   const cx=F3D.caixa?F3D.caixa.getCenter(new F3D.THREE.Vector3()):{x:bx,z:bz};
   const uc=(F.R[0]+F.R[2])/2, vc=(F.R[1]+F.R[3])/2;
@@ -7535,8 +7669,10 @@ function pr3dMontar(enquadrar, soPlano){
   const piso=(pr3dCotaMan()==null ? PR3D.andares.filter(a=>a.y!=null).map(a=>a.y) : [y]);
   const yc=soPlano ? pr3dYCorte() : null;
   const ys=PR3D.modo==='piso' ? piso.map(v=>v+0.006) : [(yc!=null?yc:y+PR3D_ALT)-0.004];
-  B3.pranchaPlano(F3D, { canvas:PR3D.folha.canvas, cantos:cs.map(([u,v])=>pr3dW(T,u,v)), uv:[[0,1],[1,1],[1,0],[0,0]], ys, opac:PR3D.opac, sobre:PR3D.modo!=='piso' });
+  pr3dDetLimpar(); PR3D.ysPlano=ys;
+  B3.pranchaPlano(F3D, { canvas:PR3D.folha.canvas, cantos:cs.map(([u,v])=>pr3dW(T,u,v)), uv:[[0,1],[1,1],[1,0],[0,0]], ys, opac:PR3D.opac, sobre:PR3D.modo!=='piso', mipmaps:PR3D.folha.mips });
   if(!soPlano) pr3dAplicarModo(enquadrar);
+  pr3dDetLoop();
 }
 // O corte mudou (tesoura, inverter, remover): a prancha acompanha o plano, sem mexer no corte.
 function pr3dCorteMudou(){ if(PR3D.on && PR3D.folha && PR3D.modo!=='piso' && !PR3D._aplicando) pr3dMontar(false, true); }
@@ -7695,12 +7831,13 @@ function pr3dRender(){
   let st;
   if(PR3D.pend) st='<span class="pr3dCh wa">Calculada, falta gravar'+(PR3D.pend.res!=null?' · erro '+pr3dFmt(PR3D.pend.res,1)+' cm':'')+'</span>';
   else if(PR3D.row && PR3D.row.a!=null) st='<span class="pr3dCh ok">Alinhada ao modelo'+(PR3D.row.residuo_cm!=null?' · erro '+pr3dFmt(PR3D.row.residuo_cm,1)+' cm':'')+'</span>';
+  else if(PR3D.her) st='<span class="pr3dCh wa">Via '+esc(PR3D.her.viaCod)+' · Confira</span>';
   else st='<span class="pr3dCh er">Sem alinhamento · posição provisória</span>';
   let h='<h5>Prancha no 3D'+fe+'</h5>'
     +'<div class="pr3dCod">'+esc(P.codigo||P.arquivo_nome||'')+'</div>'
     +'<div class="lin"><span>Pavimento</span><select class="pr3dSel" onchange="pr3dSetPav(this.value)"'+(pr3dPode()?'':' disabled')+'><option value="">escolha…</option>'
       +pavs.map(p=>'<option value="'+p.id+'"'+(PR3D.pav&&PR3D.pav.id===p.id?' selected':'')+'>'+esc(rot(p))+'</option>').join('')+'</select></div>';
-  if(PR3D.pavOrig) h+='<div class="nota" style="margin:-4px 0 6px">'+esc(PR3D.pavOrig==='gravado'?'gravado com o alinhamento':PR3D.pavOrig==='escolhido'?'escolhido na lista':'pelo '+PR3D.pavOrig)+'</div>';
+  if(PR3D.pavOrig) h+='<div class="nota" style="margin:-4px 0 6px">'+esc(PR3D.pavOrig==='gravado'?'gravado com o alinhamento':PR3D.pavOrig==='escolhido'?'escolhido na lista':PR3D.pavOrig==='via'?'o mesmo da '+(PR3D.her?PR3D.her.viaCod:'outra prancha'):'pelo '+PR3D.pavOrig)+'</div>';
   if(PR3D.pav && PR3D.pav.tipo==='grupo' && PR3D.andares.length>1)
     h+='<div class="lin"><span>Andar do corte</span><select class="pr3dSel" onchange="pr3dSetAndar(this.value)">'+PR3D.andares.map((a,i)=>'<option value="'+i+'"'+(i===PR3D.andar?' selected':'')+'>'+esc((a.pav.codigo||'').toUpperCase())+(a.y==null?' (sem laje)':'')+'</option>').join('')+'</select></div>';
   const cz=y!=null?y-(F3D.nivelZero||0):null;
@@ -7717,7 +7854,8 @@ function pr3dRender(){
     const pk=PR3D.pick;
     if(pk) h+='<div class="pr3dPasso">'+esc(PR3D.msgF||PR3D_PASSO[pk]||'')+'</div>';
     h+='<div class="pr3dBts">';
-    if(!pk) h+='<button class="pr3dB pri" onclick="pr3dAlinhar()">'+(PR3D.row&&PR3D.row.a!=null?'Realinhar por 2 pontos':'Alinhar por 2 pontos')+'</button>';
+    if(!pk && PR3D.her && !PR3D.row) h+='<button class="pr3dB pri" onclick="pr3dConfirmarHer()" title="Grava esta posição como alinhamento desta prancha">Está certo</button>';
+    if(!pk) h+='<button class="pr3dB'+(PR3D.her&&!PR3D.row?'':' pri')+'" onclick="pr3dAlinhar()">'+(PR3D.row&&PR3D.row.a!=null?'Realinhar por 2 pontos':'Alinhar por 2 pontos')+'</button>';
     if(pk==='r1'||pk==='r2') h+='<button class="pr3dB" onclick="pr3dPularRecorte()">Pular</button>';
     if(pk==='ok') h+='<button class="pr3dB pri" onclick="pr3dGravar()">Gravar</button><button class="pr3dB" onclick="pr3dTerceiro()">Conferir 3º ponto</button>';
     if(pk) h+='<button class="pr3dB" onclick="pr3dCancelar()">Cancelar</button>';
@@ -7728,6 +7866,7 @@ function pr3dRender(){
     const N=Math.hypot(T.a,T.b)/(0.0254/72), m=typeof TRENA!=='undefined'&&TRENA.m_por_pt, dif=m?Math.abs(Math.hypot(T.a,T.b)/m-1)*100:null;
     h+='<div class="nota">Escala pelos pontos <b>1:'+pr3dFmt(N,1)+'</b>'+(dif!=null?(dif<0.5?' · confere com a calibragem':' · <span style="color:#E9B44C">difere '+pr3dFmt(dif,1)+'% da calibragem</span>'):'')
       +' · giro '+pr3dFmt(Math.atan2(T.b,T.a)*180/Math.PI,2)+'°</div>';
+    if(PR3D.her && !PR3D.row && !PR3D.pend) h+='<div class="nota">Calculada pelo alinhamento 2D com a '+esc(PR3D.her.viaCod)+', que já está alinhada ao modelo.</div>';
   } else h+='<div class="nota">Posição provisória: escala da '+((typeof TRENA!=='undefined'&&TRENA.m_por_pt)?'calibragem':'folha em 1:50')+', centrada no modelo.</div>';
   h+='<div class="nota">Textura '+PR3D.folha.canvas.width+'×'+PR3D.folha.canvas.height+' px · '+PR3D.folha.mb+' MB'+(PR3D.rec?' · recortada':'')+'</div>'
     +'<div class="pr3dBts"><button class="pr3dB" onclick="pr3dDesligar()">Desligar</button></div>';
