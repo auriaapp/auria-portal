@@ -5420,12 +5420,16 @@ function cotaToSvg(c, preview){
   const tA=`M${f(A.x-tx)} ${f(A.y-ty)} L${f(A.x+tx)} ${f(A.y+ty)}`, tB=`M${f(B.x-tx)} ${f(B.y-ty)} L${f(B.x+tx)} ${f(B.y+ty)}`;
   const mx=(A.x+B.x)/2, my=(A.y+B.y)/2, ox=Math.cos(perp)*14*K*fk, oy=Math.sin(perp)*14*K*fk;
   const lbl=c.lbl!=null?c.lbl:(c.metros!=null?(c.metros.toFixed(2).replace('.',',')+' m'):'?'), term=c.term||'seta';
-  let ends=term==='seta'?`${ha} ${hb}`:'', dots='';
+  let ends=term==='seta'?`${ha} ${hb}`:'', dots='', lid='';
+  let lx=mx+ox, ly=my+oy, base='';
+  if(c.lo && c.a && c.b){ const L=pageToScreen((c.a.nx+c.b.nx)/2+c.lo.dx,(c.a.ny+c.b.ny)/2+c.lo.dy); lx=L.x; ly=L.y; base=' dominant-baseline="central"';   // item 194
+    const dd=Math.hypot(lx-mx,ly-my); if(dd>18*K*fk){ const u=(mx-lx)/dd, v=(my-ly)/dd, r0=7*K*fk;
+      lid=`<path d="M${f(lx+u*r0)} ${f(ly+v*r0)} L${f(mx)} ${f(my)}" stroke="${col}" stroke-width="${f(Math.max(.6*K,lw*.5))}" stroke-dasharray="${f(3*K)} ${f(2*K)}" fill="none" opacity="${op}"/>`; } }
   if(term==='tique'){ const ob=ang-Math.PI/4, qx=Math.cos(ob)*6*K*fk, qy=Math.sin(ob)*6*K*fk; ends=`M${f(A.x-qx)} ${f(A.y-qy)} L${f(A.x+qx)} ${f(A.y+qy)} M${f(B.x-qx)} ${f(B.y-qy)} L${f(B.x+qx)} ${f(B.y+qy)}`; }
   if(term==='ponto') dots=`<circle cx="${f(A.x)}" cy="${f(A.y)}" r="${f(Math.max(2.8*K*fk,lw*1.2))}" fill="${col}" opacity="${op}"/><circle cx="${f(B.x)}" cy="${f(B.y)}" r="${f(Math.max(2.8*K*fk,lw*1.2))}" fill="${col}" opacity="${op}"/>`;
   return `<line x1="${f(A.x)}" y1="${f(A.y)}" x2="${f(B.x)}" y2="${f(B.y)}" ${st}/>`+
          `<path d="${ends} ${tA} ${tB}" ${st}/>`+dots+
-         `<text x="${f(mx+ox)}" y="${f(my+oy)}" font-family="sans-serif" font-size="${f(12*K*fk)}" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="${f(3*K*fk)}" fill="${col}" opacity="${op}">${lbl}</text>`;
+         lid+`<text x="${f(lx)}" y="${f(ly)}"${base} font-family="sans-serif" font-size="${f(12*K*fk)}" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="${f(3*K*fk)}" fill="${col}" opacity="${op}">${lbl}</text>`;
 }
 
 // ═══ IA (W4): assistente Groq via Edge Function `groq-proxy` ═════════════════
@@ -14647,7 +14651,7 @@ function _mkSvg0(m, prev){
       if(prev===true && G.cota){ const cx=(bb[0]+bb[2])/2, ty=bb[3]+16; g+=`<rect x="${F(cx-24)}" y="${F(ty-11)}" width="48" height="15" rx="3" fill="#0EA5E9"/><text x="${F(cx)}" y="${F(ty)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fff">${G.cota}</text>`; } } }
   else if(m.tipo==='cota' && d.a && d.b){ const k=_mkCotaPts(d), col=d.cor||COTA_COLOR;
     g=k.ext.map(([p,q])=>{ const A=P(p), B=P(q); return `<line x1="${F(A.x)}" y1="${F(A.y)}" x2="${F(B.x)}" y2="${F(B.y)}" stroke="${col}" stroke-width="1" stroke-dasharray="3 3" opacity=".8"/>`; }).join('')
-      +cotaToSvg({a:k.a,b:k.b,metros:d.metros,color:col,term:d.term,sw:_mkSw(m),fk:_mkMedFk(d),lbl:(d.nome?d.nome+' · ':'')+_mkFmtM(d.metros,d.un)}, !!prev);
+      +cotaToSvg({a:k.a,b:k.b,metros:d.metros,color:col,term:d.term,sw:_mkSw(m),fk:_mkMedFk(d),lo:d.lo,lbl:(d.nome?d.nome+' · ':'')+_mkFmtM(d.metros,d.un)}, !!prev);
     bb=_bbPts([d.a,d.b,k.a].map(P),14); }
   else if(m.tipo==='cadeia' && (d.pts||[]).length){ const ps=d.pts.slice(); if(prev&&m._aberta&&m._cur) ps.push(m._cur);
     const mpp=TRENA.m_por_pt||d.mpp, col=d.cor||COTA_COLOR, Q=ps.map(P); let tot=0;
@@ -14715,11 +14719,14 @@ function _mkSvg0(m, prev){
   if(!g) return '';
   if(op<1 && m.tipo!=='marcador') g=`<g opacity="${op}">${g}</g>`;
   const R=n=>n.toFixed(1);
-  const nos=(sel&&!prev&&MK_ON&&MK_TOOL==='sel'&&MK_SELS.size===1&&mkPodeAqui()&&mkSelecionavel(m))?(m.tipo==='imagem'?_mkImgGrips(m,P,F):_mkNosHtml(m,P,F)):'';   // item 177
+  const nos=(sel&&!prev&&MK_ON&&MK_TOOL==='sel'&&MK_SELS.size===1&&mkPodeAqui()&&mkSelecionavel(m))?(m.tipo==='imagem'?_mkImgGrips(m,P,F):_mkNosHtml(m,P,F)+(m.tipo==='cota'&&m.dados&&m.dados.a&&m.dados.b?_mkCotaGrip(m,F):'')):'';   // item 177 / 194
   const halo=(sel&&bb)?`<rect x="${R(bb[0])}" y="${R(bb[1])}" width="${R(bb[2]-bb[0])}" height="${R(bb[3]-bb[1])}" rx="4" fill="none" stroke="#F28C28" stroke-width="1.5" stroke-dasharray="5 3"${nos?' opacity=".55"':''}/>`+(nos||[[bb[0],bb[1]],[bb[2],bb[1]],[bb[2],bb[3]],[bb[0],bb[3]]].map(([x,y])=>`<rect x="${R(x-3.5)}" y="${R(y-3.5)}" width="7" height="7" rx="1.5" fill="#fff" stroke="#F28C28" stroke-width="1.4"/>`).join('')):'';
   const pode=(!prev&&MK_ON&&MK_TOOL==='sel'&&mkSelecionavel(m));
   // área de clique: a caixa toda (fácil de pegar a nuvem pelo meio) quando a régua está em Selecionar
-  const hit=(pode&&bb)?`<rect x="${R(bb[0])}" y="${R(bb[1])}" width="${R(bb[2]-bb[0])}" height="${R(bb[3]-bb[1])}" fill="transparent"/>`:'';
+  let hit=(pode&&bb)?`<rect x="${R(bb[0])}" y="${R(bb[1])}" width="${R(bb[2]-bb[0])}" height="${R(bb[3]-bb[1])}" fill="transparent"/>`:'';
+  if(pode && ['retangulo','elipse','poligono','nuvem'].includes(m.tipo)){   // item 195: moldura não rouba o clique do que está dentro
+    const ed=g.replace(/<defs>[\s\S]*?<\/defs>/g,'').replace(/ stroke-dasharray="[^"]*"/g,'').replace(/ stroke-width="[^"]*"/g,'').replace(/ stroke="[^"]*"/g,'').replace(/ fill-opacity="[^"]*"/g,'').replace(/ fill="[^"]*"/g,' fill="none" stroke="transparent" stroke-width="14"');
+    hit=`<g style="pointer-events:stroke">${ed}</g>`; g=`<g style="pointer-events:none">${g}</g>`; }
   const ant=!prev && m.id && typeof mkAntiga==='function' && mkAntiga(m);
   const tag=(ant&&bb)?`<g opacity="1"><rect x="${R(bb[0])}" y="${R(bb[1]-15)}" width="${(String(mkRevNome(m.cde_revisao_id)).length*6.4+10).toFixed(1)}" height="13" rx="3" fill="#64748B"/><text x="${R(bb[0]+5)}" y="${R(bb[1]-5.5)}" font-size="9.5" font-weight="800" fill="#fff">${esc(mkRevNome(m.cde_revisao_id))}</text></g>`:'';
   return `<g class="mkG" data-mk="${prev?'':esc(m.id||'')}" opacity="${prev===true?0.8:ant?0.45:1}" style="pointer-events:${pode?'visiblePainted':'none'};cursor:pointer">${hit}${g}${halo}${tag}</g>`;
@@ -14889,7 +14896,7 @@ function mkTam(t){ MK_TAM=t; mkRegua(); }
 function mkHint(){ const h=$('modoHint'); if(!h) return;
   const o1=MK_SELS.size===1&&mkSelObjs()[0], nos1=o1&&_mkNos(o1), img1=o1&&o1.tipo==='imagem'; document.body.classList.toggle('mkNosOn',!!(MK_ON&&MK_TOOL==='sel'&&(nos1||img1)&&mkPodeAqui()));   // nós por cima das notas dos pins
   const ch1=o1&&o1.tipo==='chamada';
-  const t={ sel:ch1?'Chamada: arraste o quadrado da ponta para mudar a seta · arraste o texto para movê-lo · duplo clique edita o texto · Delete apaga':img1?'Adesivo: arraste move · cantos mudam o tamanho · duplo clique escreve a legenda · botão direito: frente/trás · Delete apaga':nos1?'Nós: arraste o quadrado para mover · arraste o círculo do meio para criar um nó'+(nos1.k==='aberto'||nos1.k==='fechado'?' · duplo clique no nó apaga':'')+' · arraste a linha move tudo · Delete apaga · Esc sai':'Marcar: clique seleciona · Shift+clique soma · Shift+arrastar seleciona por área · arraste move · Ctrl+C / Ctrl+V copia e cola (Ctrl+Shift+V no mesmo lugar) · botão direito: frente/trás · Delete apaga · Esc sai', nuvem:_mkPoly?'Nuvem por pontos: clique os cantos · clique no 1º ponto, duplo clique ou Enter fecha · Esc cancela':'Nuvem: arraste um retângulo · ou clique ponto a ponto para contorno irregular',
+  const t={ sel:ch1?'Chamada: arraste o quadrado da ponta para mudar a seta · arraste o texto para movê-lo · duplo clique edita o texto · Delete apaga':img1?'Adesivo: arraste move · cantos mudam o tamanho · duplo clique escreve a legenda · botão direito: frente/trás · Delete apaga':nos1?(nos1.k==='caixa'?'Cantos: arraste um canto para redimensionar (o oposto fica parado) · arraste a borda move tudo · Delete apaga · Esc sai':o1&&o1.tipo==='cota'?'Cota: arraste os quadrados das pontas · arraste o círculo do número para mudar o lugar dele (duplo clique volta ao padrão) · Delete apaga':'Nós: arraste o quadrado para mover'+(nos1.k==='ab'||nos1.k==='fixo'?'':' · arraste o círculo do meio para criar um nó')+(nos1.k==='aberto'||nos1.k==='fechado'?' · duplo clique no nó apaga':'')+' · arraste a linha move tudo · Delete apaga · Esc sai'):'Marcar: clique seleciona · Shift+clique soma · Shift+arrastar seleciona por área · arraste move · Ctrl+C / Ctrl+V copia e cola (Ctrl+Shift+V no mesmo lugar) · botão direito: frente/trás · Delete apaga · Esc sai', nuvem:_mkPoly?'Nuvem por pontos: clique os cantos · clique no 1º ponto, duplo clique ou Enter fecha · Esc cancela':'Nuvem: arraste um retângulo · ou clique ponto a ponto para contorno irregular',
     chamada:_mkCh?'Chamada: clique onde fica o texto':'Chamada: clique no ponto a indicar', balao:ronConv()?'Reunião: clique no ponto para propor um item da ata':(typeof REU!=='undefined'&&REU&&reuPode()&&(reuAtual()||{}).estado!=='encerrada')?(REU_BALAO_ITEM?'Reunião: clique para pôr outro balão do item escolhido':'Reunião: clique para criar o item '+reuProxNum()+' da ata (o texto você escreve na aba Ata)'):'Balão: clique para numerar ('+mkProxNum()+') · em cima de uma nuvem ou chamada, fica preso a ela',
     marcador:'Marcador: arraste por cima do desenho · Shift deixa reto', texto:'Texto: clique onde escrever · Enter quebra a linha · clique fora ou Ctrl+Enter conclui', carimbo:'Carimbo: clique onde carimbar e escolha',
     gabarito:'Gabarito: clique para pôr a peça em tamanho real · R gira · X espelha', seta:'Seta: arraste do começo até a ponta', linha:'Linha: arraste', polilinha:_mkPoly?'Polilinha: clique os pontos · duplo clique ou Enter termina · Esc cancela':'Polilinha: clique ponto a ponto', retangulo:'Retângulo: arraste', elipse:'Elipse: arraste', livre:'Livre: desenhe arrastando',
@@ -14928,18 +14935,27 @@ function mkPolyFim(){
 // Balão preso: nuvem/chamada visível cuja caixa contém o clique (a de cima primeiro).
 function mkGeo(m){ const d=m.dados||{}; return [d.a,d.b].concat(d.pts||[]).filter(Boolean); }
 // Item 177: nós editáveis. ab = 2 pontas; aberto/fechado = lista de pontos (dá para criar e apagar nó); fixo = só mover.
-const MK_NOS={ chamada:'ab', linha:'ab', seta:'ab', cota:'ab', corte:'ab', eixo:'ab', polilinha:'aberto', cadeia:'aberto', poligono:'fechado', area:'fechado', nuvem:'fechado', angulo:'fixo', contagem:'fixo' };
+const MK_NOS={ retangulo:'caixa', elipse:'caixa', chamada:'ab', linha:'ab', seta:'ab', cota:'ab', corte:'ab', eixo:'ab', polilinha:'aberto', cadeia:'aberto', poligono:'fechado', area:'fechado', nuvem:'fechado', angulo:'fixo', contagem:'fixo' };
 let _mkNo=null, _mkNoUlt=null, _mkDbl=null;
 function _mkNoApagar(m,ix,n){ const min=n.k==='fechado'?3:2; if(n.ps.length<=min){ rvAviso('Este desenho precisa de pelo menos '+min+' nós.'); return; }
   const d0=JSON.parse(JSON.stringify(m.dados)), aA=m._ad!=null&&APT_EDIT?JSON.stringify(APT_EDIT.drawings_json||[]):null; m.dados=JSON.parse(JSON.stringify(m.dados)); m.dados.pts.splice(ix,1); _mkRecalc(m);
   _mkNoGravar(m, m.dados, d0, aA); }
-function _mkNos(m){ const d=(m&&m.dados)||{}, k=m&&MK_NOS[m.tipo]; if(!k) return null; if(k==='ab') return (d.a&&d.b)?{k,ps:[d.a,d.b]}:null; return (d.pts&&d.pts.length)?{k,ps:d.pts}:null; }
+function _mkNos(m){ const d=(m&&m.dados)||{}; let k=m&&MK_NOS[m.tipo]; if(!k) return null; if(m.tipo==='nuvem' && !(d.pts&&d.pts.length)) k='caixa';
+  if(k==='caixa') return (d.a&&d.b)?{k,ps:[{nx:d.a.nx,ny:d.a.ny},{nx:d.b.nx,ny:d.a.ny},{nx:d.b.nx,ny:d.b.ny},{nx:d.a.nx,ny:d.b.ny}]}:null;
+  if(k==='ab') return (d.a&&d.b)?{k,ps:[d.a,d.b]}:null; return (d.pts&&d.pts.length)?{k,ps:d.pts}:null; }
 function _mkNosHtml(m,P,F){ const n=_mkNos(m); if(!n) return ''; const q=n.ps.map(P); let h='';
   if(n.k==='aberto'||n.k==='fechado'){ const lim=n.k==='fechado'?q.length:q.length-1;
     for(let i=0;i<lim;i++){ const a=q[i], b=q[(i+1)%q.length]; if(Math.hypot(b.x-a.x,b.y-a.y)<28) continue;
       h+=`<circle data-vm="${i}" cx="${F((a.x+b.x)/2)}" cy="${F((a.y+b.y)/2)}" r="4.5" fill="#fff" stroke="#F28C28" stroke-width="1.4" style="cursor:copy"><title>Arraste para criar um nó aqui</title></circle>`; } }
   const apaga=n.k==='aberto'||n.k==='fechado';
   return h+q.map((p,i)=>`<rect data-vx="${i}" x="${F(p.x-5)}" y="${F(p.y-5)}" width="10" height="10" rx="2" fill="#F28C28" stroke="#fff" stroke-width="1.5" style="cursor:move"><title>Arraste para mover o nó${apaga?' · duplo clique apaga':''}</title></rect>`).join(''); }
+// Item 194: posição atual do número da cota (tela) — a mesma conta do cotaToSvg.
+function _mkCotaLblXY(m){ const d=m.dados||{}, k=_mkCotaPts(d), A=pageToScreen(k.a.nx,k.a.ny), B=pageToScreen(k.b.nx,k.b.ny);
+  if(d.lo) return pageToScreen((k.a.nx+k.b.nx)/2+d.lo.dx,(k.a.ny+k.b.ny)/2+d.lo.dy);
+  const K=V.zoom/_mkZ0(m), fk=_mkMedFk(d), pp=Math.atan2(B.y-A.y,B.x-A.x)+Math.PI/2; return { x:(A.x+B.x)/2+Math.cos(pp)*14*K*fk, y:(A.y+B.y)/2+Math.sin(pp)*14*K*fk-4*K*fk }; }
+function _mkCotaGrip(m,F){ const q=_mkCotaLblXY(m);
+  return `<circle data-vt="1" cx="${F(q.x)}" cy="${F(q.y)}" r="6" fill="#fff" stroke="#F28C28" stroke-width="2" style="cursor:move"><title>Arraste para mudar o lugar do número · duplo clique volta ao lugar padrão</title></circle>`; }
+let _mkTxRs=null, _mkTxUlt=null;
 function _mkRecalc(m){ const d=m.dados, mpp=(typeof TRENA!=='undefined'&&TRENA.m_por_pt)||d.mpp;
   if(m.tipo==='area'&&d.pts&&d.pts.length>=3) d.m2=_polyAreaM2(d.pts);
   if(m.tipo==='cadeia'&&d.pts){ d.m=d.pts.slice(1).map((p,i)=>mpp?_ptLen(d.pts[i],p)*mpp:null); d.metros=d.m.reduce((x,v)=>x+(v||0),0); }
@@ -15115,6 +15131,11 @@ function mkInstalar(){
           const x0=Math.min(A.x,B.x), y0=Math.min(A.y,B.y), x1=Math.max(A.x,B.x), y1=Math.max(A.y,B.y), i=+gi.dataset.vi, fx=(i===1||i===2)?x0:x1, fy=(i===2||i===3)?y0:y1;
           _mkImgRs={ m, d0:JSON.parse(JSON.stringify(m.dados)), fx, fy, sx:(i===1||i===2)?1:-1, sy:(i===2||i===3)?1:-1, r:(y1-y0)/Math.max(1,x1-x0), x0:e.clientX, y0:e.clientY, moveu:false };
           e.stopImmediatePropagation(); e.preventDefault(); return; } }
+      const tv=e.target.closest&&e.target.closest('[data-vt]');   // item 194: número da cota
+      if(tv && g && g.dataset.mk && mkPodeAqui()){ const m=mkObj(g.dataset.mk); if(m && m.tipo==='cota'){ const t=Date.now(), aA=m._ad!=null&&APT_EDIT?JSON.stringify(APT_EDIT.drawings_json||[]):null;
+          e.stopImmediatePropagation(); e.preventDefault();
+          if(_mkTxUlt && _mkTxUlt.id===m.id && t-_mkTxUlt.t<420){ _mkTxUlt=null; if(m.dados.lo){ const d0=JSON.parse(JSON.stringify(m.dados)), nd=JSON.parse(JSON.stringify(m.dados)); delete nd.lo; _mkNoGravar(m, nd, d0, aA); } return; }
+          _mkTxUlt={ id:m.id, t }; _mkTxRs={ m, d0:JSON.parse(JSON.stringify(m.dados)), x0:e.clientX, y0:e.clientY, moveu:false, aptAntes:aA }; return; } }
       const nv=e.target.closest&&e.target.closest('[data-vx],[data-vm]');
       if(nv && g && g.dataset.mk && mkPodeAqui()){ const m=mkObj(g.dataset.mk), n=m&&_mkNos(m);
         if(n && !nv.hasAttribute('data-vm') && (n.k==='aberto'||n.k==='fechado')){ const ix=+nv.dataset.vx, t=Date.now(), u=_mkNoUlt;
@@ -15193,13 +15214,17 @@ function mkInstalar(){
   }, true);
   window.addEventListener('mousemove', e=>{
     if(_mkBox){ const r=$('stage').getBoundingClientRect(); _mkBox.x1=e.clientX-r.left; _mkBox.y1=e.clientY-r.top; _mkBoxDesenha(); e.stopImmediatePropagation(); return; }
+    if(_mkTxRs){ const R=_mkTxRs; e.stopImmediatePropagation(); if(!R.moveu && Math.hypot(e.clientX-R.x0,e.clientY-R.y0)<3) return; R.moveu=true; _mkTxUlt=null;
+      const r=$('stage').getBoundingClientRect(), q=screenToPage(e.clientX-r.left,e.clientY-r.top), k=_mkCotaPts(R.d0);
+      R.m.dados=Object.assign({},R.d0,{lo:{dx:q.nx-(k.a.nx+k.b.nx)/2, dy:q.ny-(k.a.ny+k.b.ny)/2}}); try{ renderDrawings(); }catch(_){} return; }
     if(_mkImgRs){ const R=_mkImgRs; e.stopImmediatePropagation(); if(!R.moveu && Math.hypot(e.clientX-R.x0,e.clientY-R.y0)<3) return; R.moveu=true;
       const r=$('stage').getBoundingClientRect(), mx=e.clientX-r.left, my=e.clientY-r.top, w=Math.max(30,Math.max((mx-R.fx)*R.sx,(my-R.fy)*R.sy/R.r)), h=w*R.r;
       const xa=R.fx, xb=R.fx+R.sx*w, ya=R.fy, yb=R.fy+R.sy*h, a=screenToPage(Math.min(xa,xb),Math.min(ya,yb)), b=screenToPage(Math.max(xa,xb),Math.max(ya,yb));
       R.m.dados=Object.assign({},R.d0,{a:{nx:a.nx,ny:a.ny},b:{nx:b.nx,ny:b.ny}}); try{ renderDrawings(); }catch(_){} return; }
     if(_mkNo){ const N=_mkNo; e.stopImmediatePropagation(); if(!N.moveu && Math.hypot(e.clientX-N.x0,e.clientY-N.y0)<3) return; N.moveu=true;
       const p=mkPt(e), q={nx:p.nx,ny:p.ny}, d=JSON.parse(JSON.stringify(N.d0));
-      if(N.k==='ab'){ if(N.i===0) d.a=q; else d.b=q; } else if(N.mid) d.pts.splice(N.i,0,q); else d.pts[N.i]=q;
+      if(N.k==='caixa'){ const c=[{nx:N.d0.a.nx,ny:N.d0.a.ny},{nx:N.d0.b.nx,ny:N.d0.a.ny},{nx:N.d0.b.nx,ny:N.d0.b.ny},{nx:N.d0.a.nx,ny:N.d0.b.ny}][(N.i+2)%4]; d.a=c; d.b=q; }   // item 196
+      else if(N.k==='ab'){ if(N.i===0) d.a=q; else d.b=q; } else if(N.mid) d.pts.splice(N.i,0,q); else d.pts[N.i]=q;
       N.m.dados=d; _mkRecalc(N.m); if(N.m._ad!=null && APT_EDIT) APT_EDIT.drawings_json[N.m._ad]=mkParaDesenho(N.m);
       try{ renderDrawings(); }catch(_){} return; }
     if(_mkMove){ const p=mkPt(e), dx=p.nx-_mkMove.p0.nx, dy=p.ny-_mkMove.p0.ny; if(Math.hypot(dx,dy)>0.001) _mkMove.moveu=true;
@@ -15218,6 +15243,7 @@ function mkInstalar(){
   }, true);
   window.addEventListener('mouseup', e=>{
     if(_mkBox){ e.stopImmediatePropagation(); _mkBoxFim(); return; }
+    if(_mkTxRs){ const R=_mkTxRs; _mkTxRs=null; e.stopImmediatePropagation(); if(R.moveu) _mkNoGravar(R.m, R.m.dados, R.d0, R.aptAntes); else R.m.dados=R.d0; mkRender(); return; }
     if(_mkImgRs){ const R=_mkImgRs; _mkImgRs=null; e.stopImmediatePropagation(); if(R.moveu) mkAtualizar(R.m, R.m.dados, R.d0); else R.m.dados=R.d0; return; }
     if(_mkNo){ const N=_mkNo; _mkNo=null; e.stopImmediatePropagation();
       if(N.moveu){ _mkNoUlt=null; _mkNoGravar(N.m, N.m.dados, N.d0, N.aptAntes); } else N.m.dados=N.d0; return; }
