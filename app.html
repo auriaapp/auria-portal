@@ -14845,7 +14845,8 @@ function mkCor(c){ MK_COR=c; mkRegua(); }
 function mkTam(t){ MK_TAM=t; mkRegua(); }
 function mkHint(){ const h=$('modoHint'); if(!h) return;
   const o1=MK_SELS.size===1&&mkSelObjs()[0], nos1=o1&&_mkNos(o1), img1=o1&&o1.tipo==='imagem'; document.body.classList.toggle('mkNosOn',!!(MK_ON&&MK_TOOL==='sel'&&(nos1||img1)&&mkPodeAqui()));   // nós por cima das notas dos pins
-  const t={ sel:img1?'Adesivo: arraste move · cantos mudam o tamanho · duplo clique escreve a legenda · botão direito: frente/trás · Delete apaga':nos1?'Nós: arraste o quadrado para mover · arraste o círculo do meio para criar um nó'+(nos1.k==='aberto'||nos1.k==='fechado'?' · duplo clique no nó apaga':'')+' · arraste a linha move tudo · Delete apaga · Esc sai':'Marcar: clique seleciona · arraste move · Shift+clique soma · botão direito: frente/trás · Ctrl+V cola um print · Delete apaga · Esc sai', nuvem:_mkPoly?'Nuvem por pontos: clique os cantos · clique no 1º ponto, duplo clique ou Enter fecha · Esc cancela':'Nuvem: arraste um retângulo · ou clique ponto a ponto para contorno irregular',
+  const ch1=o1&&o1.tipo==='chamada';
+  const t={ sel:ch1?'Chamada: arraste o quadrado da ponta para mudar a seta · arraste o texto para movê-lo · duplo clique edita o texto · Delete apaga':img1?'Adesivo: arraste move · cantos mudam o tamanho · duplo clique escreve a legenda · botão direito: frente/trás · Delete apaga':nos1?'Nós: arraste o quadrado para mover · arraste o círculo do meio para criar um nó'+(nos1.k==='aberto'||nos1.k==='fechado'?' · duplo clique no nó apaga':'')+' · arraste a linha move tudo · Delete apaga · Esc sai':'Marcar: clique seleciona · arraste move · Shift+clique soma · botão direito: frente/trás · Ctrl+V cola um print · Delete apaga · Esc sai', nuvem:_mkPoly?'Nuvem por pontos: clique os cantos · clique no 1º ponto, duplo clique ou Enter fecha · Esc cancela':'Nuvem: arraste um retângulo · ou clique ponto a ponto para contorno irregular',
     chamada:_mkCh?'Chamada: clique onde fica o texto':'Chamada: clique no ponto a indicar', balao:ronConv()?'Reunião: clique no ponto para propor um item da ata':(typeof REU!=='undefined'&&REU&&reuPode()&&(reuAtual()||{}).estado!=='encerrada')?(REU_BALAO_ITEM?'Reunião: clique para pôr outro balão do item escolhido':'Reunião: clique para criar o item '+reuProxNum()+' da ata (o texto você escreve na aba Ata)'):'Balão: clique para numerar ('+mkProxNum()+') · em cima de uma nuvem ou chamada, fica preso a ela',
     marcador:'Marcador: arraste por cima do desenho · Shift deixa reto', texto:'Texto: clique onde escrever · Enter quebra a linha · clique fora ou Ctrl+Enter conclui', carimbo:'Carimbo: clique onde carimbar e escolha',
     gabarito:'Gabarito: clique para pôr a peça em tamanho real · R gira · X espelha', seta:'Seta: arraste do começo até a ponta', linha:'Linha: arraste', polilinha:_mkPoly?'Polilinha: clique os pontos · duplo clique ou Enter termina · Esc cancela':'Polilinha: clique ponto a ponto', retangulo:'Retângulo: arraste', elipse:'Elipse: arraste', livre:'Livre: desenhe arrastando',
@@ -14884,8 +14885,8 @@ function mkPolyFim(){
 // Balão preso: nuvem/chamada visível cuja caixa contém o clique (a de cima primeiro).
 function mkGeo(m){ const d=m.dados||{}; return [d.a,d.b].concat(d.pts||[]).filter(Boolean); }
 // Item 177: nós editáveis. ab = 2 pontas; aberto/fechado = lista de pontos (dá para criar e apagar nó); fixo = só mover.
-const MK_NOS={ linha:'ab', seta:'ab', cota:'ab', corte:'ab', eixo:'ab', polilinha:'aberto', cadeia:'aberto', poligono:'fechado', area:'fechado', nuvem:'fechado', angulo:'fixo', contagem:'fixo' };
-let _mkNo=null, _mkNoUlt=null;
+const MK_NOS={ chamada:'ab', linha:'ab', seta:'ab', cota:'ab', corte:'ab', eixo:'ab', polilinha:'aberto', cadeia:'aberto', poligono:'fechado', area:'fechado', nuvem:'fechado', angulo:'fixo', contagem:'fixo' };
+let _mkNo=null, _mkNoUlt=null, _mkDbl=null;
 function _mkNoApagar(m,ix,n){ const min=n.k==='fechado'?3:2; if(n.ps.length<=min){ rvAviso('Este desenho precisa de pelo menos '+min+' nós.'); return; }
   const d0=JSON.parse(JSON.stringify(m.dados)), aA=m._ad!=null&&APT_EDIT?JSON.stringify(APT_EDIT.drawings_json||[]):null; m.dados=JSON.parse(JSON.stringify(m.dados)); m.dados.pts.splice(ix,1); _mkRecalc(m);
   _mkNoGravar(m, m.dados, d0, aA); }
@@ -15016,6 +15017,10 @@ function mkInstalar(){
             aptAntes:m._ad!=null&&APT_EDIT?JSON.stringify(APT_EDIT.drawings_json||[]):null };
           e.stopImmediatePropagation(); e.preventDefault(); return; } }
       if(g && g.dataset.mk){ const id=g.dataset.mk;
+        const _t=Date.now(), _o=mkObj(id);   // item 185: 2 cliques rápidos no texto/chamada/carimbo/adesivo = editar o texto
+        if(!e.shiftKey && _mkDbl && _mkDbl.id===id && _t-_mkDbl.t<450 && _o && ['texto','chamada','carimbo','imagem'].includes(_o.tipo) && mkPodeAqui() && mkSelecionavel(_o)){
+          _mkDbl=null; _mkMove=null; e.stopImmediatePropagation(); e.preventDefault(); mkEditarTexto(_o); return; }
+        _mkDbl={ id, t:_t };
         if(e.shiftKey) mkSel(id,true); else if(!MK_SELS.has(id)) mkSel(id);
         // arrastar move a seleção (só o dono; a chamada move só o texto, a linha fica presa ao ponto)
         if(mkPodeAqui() && MK_SELS.has(id)){ const p=mkPt(e), objs=mkSelObjs().concat(MARCS.filter(m=>m.tipo==='balao'&&(m.dados||{}).preso&&MK_SELS.has(m.dados.preso)&&!MK_SELS.has(m.id)));
