@@ -15675,15 +15675,20 @@ async function _mkSvgImg(svg, W, H){
 }
 // Item 204: desenho ou pin além da borda da folha não é cortado — a página exportada cresce até o contorno
 // de tudo (+ margem branca), com a folha no mesmo lugar. out._toCv(nx,ny) = ponto da folha → pixel da imagem.
-async function _mkCapturaPagina(prog, pinsPg){
+// Item 205: soFolha = corta no limite da folha (como era antes do 204); senão a área cresce até caber tudo
+// e é completada para a MESMA proporção da folha (a escala reduz, o formato da página não muda).
+async function _mkCapturaPagina(prog, pinsPg, soFolha){
   const st=$('stage'), cv=$('pdfCanvas'), W=st.clientWidth, H=st.clientHeight, d=_vDims();   // item 199
   const Z=Math.min(4, 3400/Math.max(d.w,d.h)), TW=Math.round(d.w*Z), TH=Math.round(d.h*Z);
   let x0=0, y0=0, x1=TW, y1=TH;
-  { const mg=Math.round(Math.max(TW,TH)*.015), rP=Math.max(9, Math.round(Math.max(TW,TH)*0.0062)), inc=(a,b,c2,d2)=>{ x0=Math.min(x0,a-mg); y0=Math.min(y0,b-mg); x1=Math.max(x1,c2+mg); y1=Math.max(y1,d2+mg); };
+  if(!soFolha){ const mg=Math.round(Math.max(TW,TH)*.015), rP=Math.max(9, Math.round(Math.max(TW,TH)*0.0062)), inc=(a,b,c2,d2)=>{ x0=Math.min(x0,a-mg); y0=Math.min(y0,b-mg); x1=Math.max(x1,c2+mg); y1=Math.max(y1,d2+mg); };
     V.zoom=Z; V.panX=0; V.panY=0; try{ renderDrawings(); const b=$('drawSvg').getBBox(); if(b && (b.width||b.height)) inc(b.x,b.y,b.x+b.width,b.y+b.height); }catch(_){}
     (pinsPg||[]).forEach(p=>{ const q=_vPt(p.nx,p.ny); inc(q.x*Z-rP, q.y*Z-3*rP, q.x*Z+rP, q.y*Z); });
     if(x0>-mg && y0>-mg && x1<TW+mg && y1<TH+mg){ x0=0; y0=0; x1=TW; y1=TH; }   // nada para fora: folha exata, como antes
-    x0=Math.round(Math.max(x0,-TW)); y0=Math.round(Math.max(y0,-TH)); x1=Math.round(Math.min(x1,2*TW)); y1=Math.round(Math.min(y1,2*TH)); }
+    x0=Math.max(x0,-TW); y0=Math.max(y0,-TH); x1=Math.min(x1,2*TW); y1=Math.min(y1,2*TH);
+    const r=TW/TH, w=x1-x0, h=y1-y0;   // item 205: completa para a proporção da folha
+    if(w/h>r){ const e=(w/r-h)/2; y0-=e; y1+=e; } else if(w/h<r){ const e=(h*r-w)/2; x0-=e; x1+=e; }
+    x0=Math.round(x0); y0=Math.round(y0); x1=Math.round(x1); y1=Math.round(y1); }
   const OW=x1-x0, OH=y1-y0;
   const out=document.createElement('canvas'); out.width=OW; out.height=OH; const c=out.getContext('2d'); c.fillStyle='#fff'; c.fillRect(0,0,OW,OH);
   out._toCv=(nx,ny)=>{ const q=_vPt(nx,ny); return { x:q.x*Z-x0, y:q.y*Z-y0 }; };
@@ -15730,10 +15735,20 @@ async function _mkImgData(url, max, png){
       return { d:c.toDataURL(png?'image/png':'image/jpeg',.86), w:c.width, h:c.height, f:png?'PNG':'JPEG' }; }
     finally{ URL.revokeObjectURL(ou); } }catch(_){ return null; }
 }
+// Item 205: há marcação (ou desenho na página aberta) além da borda da folha?
+function _mkForaFolha(){
+  const fora=v=>v<-0.003||v>1.003; let n=0;
+  const varre=x=>{ if(!x||typeof x!=='object') return false; if(Array.isArray(x)) return x.some(varre);
+    if(typeof x.nx==='number'&&typeof x.ny==='number'&&(fora(x.nx)||fora(x.ny))) return true; return Object.values(x).some(varre); };
+  MARCS.filter(m=>m.tipo!=='rastro'&&mkLayer(m.prancha_id)).forEach(m=>{ if(varre(m.dados)) n++; });
+  if(!n){ try{ const b=$('drawSvg').getBBox(), d=_vDims(), z=V.zoom, t=3;   // texto que nasce dentro e passa da borda
+    if(b&&(b.width||b.height)&&(b.x<-V.panX-t||b.y<-V.panY-t||b.x+b.width>d.w*z-V.panX+t||b.y+b.height>d.h*z-V.panY+t)) n=1; }catch(_){} }
+  return n;
+}
 function mkPdfDialogo(){
   const an=mkAn(); if(!an){ rvAviso('Salve a análise antes de exportar o PDF.'); return; }
   if(!V.page){ rvAviso('Abra a análise com as pranchas antes de exportar.'); return; }
-  const nPg=(V.doc&&V.doc.numPages)||1;
+  const nPg=(V.doc&&V.doc.numPages)||1, nFora=_mkForaFolha();
   const ov=document.createElement('div'); ov.className='rvAsk';
   ov.innerHTML=`<div class="bx"><b>PDF da análise</b><div class="rvShN">${esc(rvAnNomeTela(an))}</div>
     <label class="rvShTodos"><input type="checkbox" id="mkPdfMk" checked><span><b>Marcações</b><small>Nuvens, chamadas, balões, carimbos, formas e medidas desta análise.</small></span></label>
@@ -15747,13 +15762,16 @@ function mkPdfDialogo(){
     ${nPg>1?`<div class="mkVxTx" style="margin:10px 0 2px"><b>Páginas</b> · a prancha tem ${nPg} páginas</div>
     <label class="rvShTodos"><input type="radio" name="mkPdfPg" value="m" checked><span><b>Só as páginas com marcações ou apontamentos</b></span></label>
     <label class="rvShTodos"><input type="radio" name="mkPdfPg" value="t"><span><b>Todas as ${nPg} páginas</b><small>Inclusive as que não têm desenho. Cada página leva alguns segundos.</small></span></label>`:''}
+    ${nFora?`<div class="mkVxTx" style="margin:10px 0 2px"><b>Fora da folha</b> · ${nFora>1?nFora+' marcações passam':'há marcação que passa'} da borda da prancha</div>
+    <label class="rvShTodos"><input type="radio" name="mkPdfFora" value="tudo" checked><span><b>Reduzir a escala para caber tudo</b><small>A página mantém a proporção da prancha; a folha fica um pouco menor, com o que está fora em volta.</small></span></label>
+    <label class="rvShTodos"><input type="radio" name="mkPdfFora" value="folha"><span><b>Só o limite da folha</b><small>A prancha sai no tamanho cheio; o que passa da borda é cortado.</small></span></label>`:''}
     <div class="mkVxTx">A prancha sai inteira em alta resolução, com as camadas e cores que estão na tela. Leva alguns segundos.</div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button data-r="c" class="rvCwB">Cancelar</button><button data-r="s" class="rvCwB on">Gerar PDF</button></div></div>`;
   const ap=ov.querySelector('#mkPdfApt'), op=ov.querySelector('#mkPdfAptOp');
   ap.onchange=()=>{ op.style.opacity=ap.checked?'':'.4'; op.querySelectorAll('input').forEach(i=>i.disabled=!ap.checked); };
   ov.querySelector('[data-r="c"]').onclick=()=>ov.remove();
   ov.querySelector('[data-r="s"]').onclick=()=>{ const o={ mk:ov.querySelector('#mkPdfMk').checked, apt:ap.checked, det:ap.checked&&ov.querySelector('input[name="mkPdfDet"]:checked').value==='1',
-    res:ap.checked&&ov.querySelector('#mkPdfRes').checked, lis:ov.querySelector('#mkPdfLis').checked, tod:(ov.querySelector('input[name="mkPdfPg"]:checked')||{}).value==='t' }; ov.remove(); mkPdfGerar(o); };
+    res:ap.checked&&ov.querySelector('#mkPdfRes').checked, lis:ov.querySelector('#mkPdfLis').checked, tod:(ov.querySelector('input[name="mkPdfPg"]:checked')||{}).value==='t', fora:(ov.querySelector('input[name="mkPdfFora"]:checked')||{}).value||'tudo' }; ov.remove(); mkPdfGerar(o); };
   document.body.appendChild(ov);
 }
 // Status do apontamento → chave de cor (mesma paleta do Relatório PDF de apontamentos).
@@ -15807,7 +15825,7 @@ async function mkPdfGerar(o){
     const CAP={};
     for(const pg of pgs){
       if(pg!==V.pageNum){ V.pageNum=pg; F.valido=false; await carregarPagina(); }
-      const cvs=await _mkCapturaPagina(p=>prog('prancha'+(pgs.length>1?' pág. '+pg:''),p), pins.filter(p=>p.pg===pg));
+      const cvs=await _mkCapturaPagina(p=>prog('prancha'+(pgs.length>1?' pág. '+pg:''),p), pins.filter(p=>p.pg===pg), o.fora==='folha');
       _mkPinsDesenha(cvs, pins.filter(p=>p.pg===pg));
       CAP[pg]={ cvs, d:cvs.toDataURL('image/jpeg',.9) };
     }
