@@ -14846,7 +14846,7 @@ function mkTam(t){ MK_TAM=t; mkRegua(); }
 function mkHint(){ const h=$('modoHint'); if(!h) return;
   const o1=MK_SELS.size===1&&mkSelObjs()[0], nos1=o1&&_mkNos(o1), img1=o1&&o1.tipo==='imagem'; document.body.classList.toggle('mkNosOn',!!(MK_ON&&MK_TOOL==='sel'&&(nos1||img1)&&mkPodeAqui()));   // nós por cima das notas dos pins
   const ch1=o1&&o1.tipo==='chamada';
-  const t={ sel:ch1?'Chamada: arraste o quadrado da ponta para mudar a seta · arraste o texto para movê-lo · duplo clique edita o texto · Delete apaga':img1?'Adesivo: arraste move · cantos mudam o tamanho · duplo clique escreve a legenda · botão direito: frente/trás · Delete apaga':nos1?'Nós: arraste o quadrado para mover · arraste o círculo do meio para criar um nó'+(nos1.k==='aberto'||nos1.k==='fechado'?' · duplo clique no nó apaga':'')+' · arraste a linha move tudo · Delete apaga · Esc sai':'Marcar: clique seleciona · arraste move · Shift+clique soma · botão direito: frente/trás · Ctrl+V cola um print · Delete apaga · Esc sai', nuvem:_mkPoly?'Nuvem por pontos: clique os cantos · clique no 1º ponto, duplo clique ou Enter fecha · Esc cancela':'Nuvem: arraste um retângulo · ou clique ponto a ponto para contorno irregular',
+  const t={ sel:ch1?'Chamada: arraste o quadrado da ponta para mudar a seta · arraste o texto para movê-lo · duplo clique edita o texto · Delete apaga':img1?'Adesivo: arraste move · cantos mudam o tamanho · duplo clique escreve a legenda · botão direito: frente/trás · Delete apaga':nos1?'Nós: arraste o quadrado para mover · arraste o círculo do meio para criar um nó'+(nos1.k==='aberto'||nos1.k==='fechado'?' · duplo clique no nó apaga':'')+' · arraste a linha move tudo · Delete apaga · Esc sai':'Marcar: clique seleciona · Shift+clique soma · Shift+arrastar seleciona por área · arraste move · Ctrl+C / Ctrl+V copia e cola (Ctrl+Shift+V no mesmo lugar) · botão direito: frente/trás · Delete apaga · Esc sai', nuvem:_mkPoly?'Nuvem por pontos: clique os cantos · clique no 1º ponto, duplo clique ou Enter fecha · Esc cancela':'Nuvem: arraste um retângulo · ou clique ponto a ponto para contorno irregular',
     chamada:_mkCh?'Chamada: clique onde fica o texto':'Chamada: clique no ponto a indicar', balao:ronConv()?'Reunião: clique no ponto para propor um item da ata':(typeof REU!=='undefined'&&REU&&reuPode()&&(reuAtual()||{}).estado!=='encerrada')?(REU_BALAO_ITEM?'Reunião: clique para pôr outro balão do item escolhido':'Reunião: clique para criar o item '+reuProxNum()+' da ata (o texto você escreve na aba Ata)'):'Balão: clique para numerar ('+mkProxNum()+') · em cima de uma nuvem ou chamada, fica preso a ela',
     marcador:'Marcador: arraste por cima do desenho · Shift deixa reto', texto:'Texto: clique onde escrever · Enter quebra a linha · clique fora ou Ctrl+Enter conclui', carimbo:'Carimbo: clique onde carimbar e escolha',
     gabarito:'Gabarito: clique para pôr a peça em tamanho real · R gira · X espelha', seta:'Seta: arraste do começo até a ponta', linha:'Linha: arraste', polilinha:_mkPoly?'Polilinha: clique os pontos · duplo clique ou Enter termina · Esc cancela':'Polilinha: clique ponto a ponto', retangulo:'Retângulo: arraste', elipse:'Elipse: arraste', livre:'Livre: desenhe arrastando',
@@ -14965,6 +14965,52 @@ async function mkColarImagem(f, onde){
   }catch(e){ rvAlerta('Não consegui colar o print: '+((e&&e.message)||e)); }
   finally{ URL.revokeObjectURL(url); }
 }
+// Item 187: Shift+arrastar no vazio = retângulo de seleção, regra do AutoCAD
+// (esquerda→direita, linha cheia = só o que está inteiro dentro; direita→esquerda, tracejado = o que tocar).
+let _mkBox=null, MK_CLIP=null, _mkColarMesmo=0, _mkPasteVisto=0;
+function _mkBoxDesenha(){ const st=$('stage'); let el=$('mkBox'); const B=_mkBox;
+  if(!B){ if(el) el.remove(); return; }
+  if(!el){ el=document.createElement('div'); el.id='mkBox'; st.appendChild(el); }
+  const x=Math.min(B.x0,B.x1), y=Math.min(B.y0,B.y1), cruz=B.x1<B.x0;
+  el.style.cssText=`position:absolute;left:${x}px;top:${y}px;width:${Math.abs(B.x1-B.x0)}px;height:${Math.abs(B.y1-B.y0)}px;z-index:40;pointer-events:none;`
+    +`border:1px ${cruz?'dashed':'solid'} #F28C28;background:${cruz?'rgba(52,211,153,.08)':'rgba(242,140,40,.08)'}`; }
+function _mkBoxFim(){ const B=_mkBox; _mkBox=null; _mkBoxDesenha(); if(!B) return;
+  const st=$('stage'), r=st.getBoundingClientRect(), x0=Math.min(B.x0,B.x1), x1=Math.max(B.x0,B.x1), y0=Math.min(B.y0,B.y1), y1=Math.max(B.y0,B.y1), cruz=B.x1<B.x0;
+  if(x1-x0<3 && y1-y0<3) return;
+  const cand=(mkAlvo()==='apt'?mkAptObjs():_mkOrdenadas()).filter(m=>m&&m.id&&mkSelecionavel(m)); let n=0;
+  cand.forEach(m=>{ const g=document.querySelector(`#drawSvg .mkG[data-mk="${CSS.escape(String(m.id))}"]`); if(!g) return;
+    const q=g.getBoundingClientRect(); if(!q.width&&!q.height) return; const a=q.left-r.left, b=q.top-r.top, c=a+q.width, d=b+q.height;
+    const ok=cruz ? (c>=x0 && a<=x1 && d>=y0 && b<=y1) : (a>=x0 && c<=x1 && b>=y0 && d<=y1);
+    if(ok && !MK_SELS.has(m.id)){ MK_SELS.add(m.id); n++; } });
+  MK_SEL=MK_SELS.size?[...MK_SELS].pop():null; try{ mkHint(); }catch(_){} mkRender();
+  if(!n && !MK_SELS.size) rvAviso(cruz?'Nenhum desenho tocado pelo retângulo.':'Nenhum desenho inteiro dentro do retângulo (da direita para a esquerda pega o que tocar).'); }
+// Item 188: Ctrl+C copia os desenhos selecionados (vai para a área de transferência como texto,
+// então serve para outra prancha, outra análise ou outra janela); Ctrl+V cola no mouse, Ctrl+Shift+V na mesma posição.
+const MK_CLIP_TAG='AURIA-MARCACOES:';
+function mkCopiar(){ const sel=mkSelObjs().filter(m=>m.tipo!=='rastro'); if(!sel.length) return null;
+  const ord=_mkOrdenadas(); sel.sort((x,y)=>ord.indexOf(x)-ord.indexOf(y));
+  MK_CLIP={ v:1, itens:sel.map(m=>{ const d=JSON.parse(JSON.stringify(m.dados||{})); delete d.preso; return { tipo:m.tipo, dados:d }; }) };
+  rvAviso(sel.length+(sel.length>1?' desenhos copiados':' desenho copiado')+' · Ctrl+V cola onde está o mouse · Ctrl+Shift+V na mesma posição');
+  return MK_CLIP_TAG+JSON.stringify(MK_CLIP); }
+function mkColarDesenhos(cl, mesmo){
+  if(!cl || !(cl.itens||[]).length || !V.page || !PRANCHA) return;
+  if(!mkPodeAqui()){ rvAviso('Você não pode marcar aqui.'); return; }
+  if(_focoAviso()) return;
+  const its=cl.itens.slice(0,400), ps=[]; its.forEach(it=>{ const d=it.dados||{}; [d.a,d.b].concat(d.pts||[]).forEach(q=>{ if(q&&q.nx!=null) ps.push(q); }); });
+  let dx=0, dy=0;
+  if(!mesmo && ps.length){ const st=$('stage'), W=st.clientWidth, H=st.clientHeight, p=(_mkMouse&&_mkMouse.x>=0&&_mkMouse.y>=0&&_mkMouse.x<=W&&_mkMouse.y<=H)?_mkMouse:{x:W/2,y:H/2}, alvo=screenToPage(p.x,p.y);
+    const cx=(Math.min(...ps.map(q=>q.nx))+Math.max(...ps.map(q=>q.nx)))/2, cy=(Math.min(...ps.map(q=>q.ny))+Math.max(...ps.map(q=>q.ny)))/2; dx=alvo.nx-cx; dy=alvo.ny-cy; }
+  const mv=q=>q&&({nx:q.nx+dx,ny:q.ny+dy}), L=_mkOrdenadas(), z0=(L.length?Math.max(...L.map(_mkZ)):0)+1, novos=[], grp=mkUndoAbre();
+  its.forEach((it,i)=>{ if(!it||!it.tipo||it.tipo==='rastro') return; const d=JSON.parse(JSON.stringify(it.dados||{}));
+    if(d.a) d.a=mv(d.a); if(d.b) d.b=mv(d.b); if(d.pts) d.pts=d.pts.map(mv); delete d.preso; d.z=z0+i;
+    if(typeof TRENA!=='undefined' && TRENA.m_por_pt && d.mpp!=null) d.mpp=TRENA.m_por_pt;
+    const n=Object.assign(mkNova(it.tipo,d), it.tipo==='balao'?{numero:mkProxNum()}:{}); _mkRecalc(n); novos.push(n); mkGravar(n); });
+  mkUndoFecha(grp);
+  if(!MK_ON) mkToggle(true); if(MK_TOOL!=='sel') mkFerr('sel');
+  if(mkAlvo()==='apt'){ const N=(APT_EDIT.drawings_json||[]).length; MK_SELS=new Set(novos.map((_,i)=>'ad:'+(N-novos.length+i))); }
+  else MK_SELS=new Set(novos.map(n=>n.id));
+  MK_SEL=MK_SELS.size?[...MK_SELS].pop():null; try{ mkHint(); }catch(_){} mkRender();
+  rvAviso(novos.length+(novos.length>1?' desenhos colados':' desenho colado')+(mesmo?' na mesma posição':' onde está o mouse')); }
 function _mkImgDoEvento(dt){ const its=(dt&&dt.items)||[]; for(const it of its){ if(it.kind==='file' && it.type && it.type.indexOf('image')===0){ const f=it.getAsFile(); if(f) return f; } }
   const fs=(dt&&dt.files)||[]; for(const f of fs){ if(f.type&&f.type.indexOf('image')===0) return f; } return null; }
 function mkInstalar(){
@@ -14975,9 +15021,27 @@ function mkInstalar(){
     if($('modalApt')&&$('modalApt').classList.contains('on')) return;
     const tg=e.target; if(tg && (tg.tagName==='INPUT'||tg.tagName==='TEXTAREA'||tg.isContentEditable)) return;
     if(!V.page || !PRANCHA || !st.offsetParent || !st.clientWidth) return;
+    _mkPasteVisto=Date.now();
+    const tx=(e.clipboardData&&e.clipboardData.getData('text/plain'))||'';
+    if(tx.indexOf(MK_CLIP_TAG)===0){ let cl=null; try{ cl=JSON.parse(tx.slice(MK_CLIP_TAG.length)); }catch(_){}
+      if(cl){ e.preventDefault(); mkColarDesenhos(cl, Date.now()-_mkColarMesmo<1500); _mkColarMesmo=0; return; } }
     const f=_mkImgDoEvento(e.clipboardData); if(!f) return;
     e.preventDefault(); mkColarImagem(f, _mkMouse);
   });
+  document.addEventListener('copy', e=>{   // item 188: Ctrl+C com desenhos selecionados
+    if(!MK_ON || !MK_SELS.size) return;
+    const tg=e.target; if(tg && (tg.tagName==='INPUT'||tg.tagName==='TEXTAREA'||tg.isContentEditable)) return;
+    const sl=window.getSelection&&String(window.getSelection()); if(sl) return;
+    const tx=mkCopiar(); if(!tx) return; e.preventDefault(); try{ e.clipboardData.setData('text/plain', tx); }catch(_){} });
+  document.addEventListener('keydown', e=>{   // Ctrl+C sem texto selecionado nem sempre gera o evento 'copy': copia aqui
+    if(!(e.ctrlKey||e.metaKey) || e.altKey) return; const k=String(e.key).toLowerCase();
+    const tg=e.target; if(tg && (tg.tagName==='INPUT'||tg.tagName==='TEXTAREA'||tg.tagName==='SELECT'||tg.isContentEditable)) return;
+    if(k==='c' && !e.shiftKey && MK_ON && MK_SELS.size && !(window.getSelection&&String(window.getSelection()))){
+      const tx=mkCopiar(); if(!tx) return; e.preventDefault(); try{ navigator.clipboard.writeText(tx).catch(()=>{}); }catch(_){} return; }
+    if(k==='v'){ _mkColarMesmo=e.shiftKey?Date.now():0; const t0=Date.now();
+      // sem evento 'paste' (navegador não entregou), cola o que foi copiado nesta aba
+      if(MK_CLIP && $('stage') && V.page && PRANCHA && !($('modalApt')&&$('modalApt').classList.contains('on'))) setTimeout(()=>{ if(_mkPasteVisto<t0){ mkColarDesenhos(MK_CLIP, e.shiftKey); } }, 300); }
+  }, true);
   st.addEventListener('drop', e=>{   // arrastar um arquivo de imagem para a prancha (PDF segue abrindo como antes)
     const f=_mkImgDoEvento(e.dataTransfer); if(!f || !V.page || !PRANCHA) return;
     e.preventDefault(); e.stopImmediatePropagation(); st.classList.remove('dragover');
@@ -15026,6 +15090,8 @@ function mkInstalar(){
         if(mkPodeAqui() && MK_SELS.has(id)){ const p=mkPt(e), objs=mkSelObjs().concat(MARCS.filter(m=>m.tipo==='balao'&&(m.dados||{}).preso&&MK_SELS.has(m.dados.preso)&&!MK_SELS.has(m.id)));
           _mkMove={ p0:{nx:p.nx,ny:p.ny}, itens:objs.map(o=>({o, d0:JSON.parse(JSON.stringify(o.dados||{}))})), aptAntes:mkAlvo()==='apt'?JSON.stringify(APT_EDIT.drawings_json||[]):null, moveu:false }; }
         mkRender(); e.stopImmediatePropagation(); e.preventDefault(); }
+      else if(e.shiftKey){ const r=$('stage').getBoundingClientRect(); _mkBox={ x0:e.clientX-r.left, y0:e.clientY-r.top, x1:e.clientX-r.left, y1:e.clientY-r.top };   // item 187
+        e.stopImmediatePropagation(); e.preventDefault(); }
       else if(MK_SELS.size){ mkSel(null); mkRender(); }
       return; }
     if(!mkPodeAqui()) return;
@@ -15083,6 +15149,7 @@ function mkInstalar(){
     mkRender();
   }, true);
   window.addEventListener('mousemove', e=>{
+    if(_mkBox){ const r=$('stage').getBoundingClientRect(); _mkBox.x1=e.clientX-r.left; _mkBox.y1=e.clientY-r.top; _mkBoxDesenha(); e.stopImmediatePropagation(); return; }
     if(_mkImgRs){ const R=_mkImgRs; e.stopImmediatePropagation(); if(!R.moveu && Math.hypot(e.clientX-R.x0,e.clientY-R.y0)<3) return; R.moveu=true;
       const r=$('stage').getBoundingClientRect(), mx=e.clientX-r.left, my=e.clientY-r.top, w=Math.max(30,Math.max((mx-R.fx)*R.sx,(my-R.fy)*R.sy/R.r)), h=w*R.r;
       const xa=R.fx, xb=R.fx+R.sx*w, ya=R.fy, yb=R.fy+R.sy*h, a=screenToPage(Math.min(xa,xb),Math.min(ya,yb)), b=screenToPage(Math.max(xa,xb),Math.max(ya,yb));
@@ -15107,6 +15174,7 @@ function mkInstalar(){
       const p=den?mkPt(e):null; _mkGhost=p?{nx:p.nx,ny:p.ny}:null; try{ renderDrawings(); }catch(_){} }
   }, true);
   window.addEventListener('mouseup', e=>{
+    if(_mkBox){ e.stopImmediatePropagation(); _mkBoxFim(); return; }
     if(_mkImgRs){ const R=_mkImgRs; _mkImgRs=null; e.stopImmediatePropagation(); if(R.moveu) mkAtualizar(R.m, R.m.dados, R.d0); else R.m.dados=R.d0; return; }
     if(_mkNo){ const N=_mkNo; _mkNo=null; e.stopImmediatePropagation();
       if(N.moveu){ _mkNoUlt=null; _mkNoGravar(N.m, N.m.dados, N.d0, N.aptAntes); } else N.m.dados=N.d0; return; }
