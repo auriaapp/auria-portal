@@ -3333,7 +3333,7 @@ async function _cdePreparar(cdeDocId, cdeRevId){
   if(!rev) throw new Error('Este documento ainda não tem revisão.');
   // 3) PDF principal da revisão (ou primeiro PDF disponível)
   const { data: arqs } = await sb.from('cde_arquivo_auria')
-    .select('nome,extensao,storage_path,storage_provider,eh_principal').eq('revisao_id',rev.id);
+    .select('id,nome,extensao,storage_path,storage_provider,eh_principal,rotacao').eq('revisao_id',rev.id);
   const pdfs=(arqs||[]).filter(a=>(a.extensao||'').toLowerCase()==='pdf');
   const arq = pdfs.find(a=>a.eh_principal) || pdfs[0];
   if(!arq) throw new Error('Esta revisão não tem PDF (só DXF/DWG/IFC). O Auria App abre PDFs.');
@@ -3356,6 +3356,7 @@ async function abrirDoCDE(cdeDocId, cdeRevId, overlay){
     cde_disciplina: doc.disciplina || null,
   });
   { const rd=ronDocDe(cdeDocId); if(rd && !pr.id) pr.id=rd.prancha_id; }   // item 136
+  pr._arqId=arq.id||null; pr.giro=((((+arq.rotacao||0)%360)+360)%360);   // item 199: mesmo giro do CDE
   pr._cde_revisao_id = rev.id;   // apontamentos criados aqui nascem amarrados a esta revisão
   // Rótulo na tela = código do CDE + revisão (o nome do arquivo enviado pode divergir, ex. PE×EX).
   pr.codigo = doc.codigo + (rev.revisao ? ' · '+rev.revisao : '');
@@ -3804,7 +3805,7 @@ async function carregarPagina(){
 function pageSizePx(){
   // tamanho da página em px de tela no zoom atual — pós-rotação (mesma
   // norma que pageDims/pageToScreen).
-  const _d=pageWH(V.page);
+  const _d=_vDims();   // item 199: folha girada
   return { w:_d.w*V.zoom, h:_d.h*V.zoom };
 }
 
@@ -3898,7 +3899,8 @@ async function render(){
       lctx.setTransform(1,0,0,1,0,0);
       lctx.clearRect(0,0,lay.width,lay.height);
       lctx.save();
-      lctx.translate(sx,sy);
+      if(_vG()){ lctx.translate(-panX*rScale,-panY*rScale); _vCtx(lctx,bw*zoom*rScale,bh*zoom*rScale); lctx.translate(L.offset.x*bw*zoom*rScale,L.offset.y*bh*zoom*rScale); }   // item 199
+      else lctx.translate(sx,sy);
       if(L.rot){ const cx=vp.width/2, cy=vp.height/2; lctx.translate(cx,cy); lctx.rotate(L.rot*Math.PI/180); lctx.translate(-cx,-cy); }
       const fimHach=L.cor?auHachuraLeve(lctx,s):null;
       try{
@@ -3941,7 +3943,7 @@ async function render(){
 
 function fitPage(){
   if(!V.page) return;
-  const stage=$('stage'), _d=pageWH(V.page);
+  const stage=$('stage'), _d=_vDims();   // item 199
   const pw=_d.w, ph=_d.h;
   V.zoom=Math.min(stage.clientWidth/pw, stage.clientHeight/ph)*0.96;
   const sz=pageSizePx();
@@ -4286,13 +4288,36 @@ async function carregarApts(){
 //  telas normalizam contra o MESMO sistema — o que aparece.
 function pageWH(page){ const vp=page.getViewport({scale:1}); return { w:vp.width, h:vp.height }; }
 function pageDims(){ return pageWH(V.page); }
+// Item 199: giro da prancha BASE (0/90/180/270, horário), o MESMO do CDE (cde_arquivo_auria.rotacao).
+// É só exibição: pins, desenhos, medidas e alinhamentos continuam gravados na folha sem giro
+// (como o CDE grava), e tudo que vai para a tela passa por _vPt / screenToPage.
+function _vG(){ const B=LAYERS[0], g=B&&B.prancha?+B.prancha.giro||0:0; return ((g%360)+360)%360; }
+function _vDims(){ const d=pageDims(); return _vG()%180 ? { w:d.h, h:d.w } : d; }   // folha como aparece na tela
+function _vPt(nx,ny){ const d=pageDims(), px=nx*d.w, py=ny*d.h;   // ponto da folha → pontos da folha girada
+  switch(_vG()){ case 90: return { x:d.h-py, y:px }; case 180: return { x:d.w-px, y:d.h-py }; case 270: return { x:py, y:d.w-px }; default: return { x:px, y:py }; } }
+// canvas em pontos da folha (escala já aplicada: W,H = folha nessa escala) → folha girada
+function _vCtx(c,W,H){ switch(_vG()){ case 90: c.transform(0,1,-1,0,H,0); break; case 180: c.transform(-1,0,0,-1,W,H); break; case 270: c.transform(0,-1,1,0,0,W); break; } }
+function _vCentrar(nx,ny,W,H){ const q=_vPt(nx,ny); V.panX=q.x*V.zoom-W/2; V.panY=q.y*V.zoom-H/2; }
 function pageToScreen(nx,ny){
-  const d=pageDims();
-  return { x:nx*d.w*V.zoom - V.panX, y:ny*d.h*V.zoom - V.panY };
+  const q=_vPt(nx,ny);
+  return { x:q.x*V.zoom - V.panX, y:q.y*V.zoom - V.panY };
 }
 function screenToPage(sx,sy){
-  const d=pageDims();
-  return { nx:(V.panX+sx)/(d.w*V.zoom), ny:(V.panY+sy)/(d.h*V.zoom) };
+  const d=pageDims(), x=(V.panX+sx)/V.zoom, y=(V.panY+sy)/V.zoom;
+  let px=x, py=y; switch(_vG()){ case 90: px=y; py=d.h-x; break; case 180: px=d.w-x; py=d.h-y; break; case 270: px=d.w-y; py=x; break; }
+  return { nx:px/d.w, ny:py/d.h };
+}
+let _vGiroT=null;
+async function vGirar(dg){
+  const B=LAYERS[0]; if(!B||!V.page) return; const pr=B.prancha, st=$('stage'), W=st.clientWidth, H=st.clientHeight, c0=screenToPage(W/2,H/2);
+  pr.giro=((((+pr.giro||0)+dg)%360)+360)%360;
+  _vCentrar(c0.nx,c0.ny,W,H); F.valido=false; updateCss(); scheduleRender(0);
+  try{ mkRender(); }catch(_){} if($('rvCamWin')) rvCamWin(0);
+  if(APP_RO) return;
+  if(!pr._arqId){ rvAviso('Giro só nesta tela: esta prancha não veio do CDE.'); return; }
+  clearTimeout(_vGiroT); _vGiroT=setTimeout(async()=>{
+    try{ const r=await sb.rpc('cde_arquivo_rotacao',{ p_arquivo:pr._arqId, p_rotacao:pr.giro }); if(r.error) throw r.error; }
+    catch(e){ rvAviso('Giro só nesta tela (não salvo): '+((e&&e.message)||e)); } }, 600);
 }
 
 // Desenha um marcador limpo: balão circular com o número CENTRADO + ponteiro
@@ -4862,7 +4887,7 @@ async function aptIrLocal(ai, pid){
   const pt=(a.pontos_json||[]).find(p=>p&&!p.k3d&&(p.pid||a.prancha_id)===pid);
   if(pt && li>=0 && V.page && (pt.pg||1)===V.pageNum){
     const d=pageDims(), stage=$('stage'), q=_pinBase(a,pt);
-    V.panX=q.nx*d.w*V.zoom - stage.clientWidth/2; V.panY=q.ny*d.h*V.zoom - stage.clientHeight/2;
+    _vCentrar(q.nx,q.ny,stage.clientWidth,stage.clientHeight);
     updateCss(); scheduleRender(0);
   }
   const pi=(a.pontos_json||[]).indexOf(pt);
@@ -5771,7 +5796,7 @@ async function capturarRegiaoPdf(rect){
   const toPt=(cx,cy)=>({ x:(cx-cr.left+F.panX)/F.zoom, y:(cy-cr.top+F.panY)/F.zoom });
   const _bb=pageWH(LAYERS[0].page); const bw=_bb.w, bh=_bb.h;
   const a=toPt(rect.left-mgx, rect.top-mgy), b=toPt(rect.left+rect.w+mgx, rect.top+rect.h+mgy);
-  const x0=Math.max(0,a.x), y0=Math.max(0,a.y), x1=Math.min(bw,b.x), y1=Math.min(bh,b.y);
+  const _vd=_vDims(), x0=Math.max(0,a.x), y0=Math.max(0,a.y), x1=Math.min(_vd.w,b.x), y1=Math.min(_vd.h,b.y);   // item 199: pontos da folha girada
   const rw=x1-x0, rh=y1-y0; if(rw<4 || rh<4) return null;
   const k=1600/Math.max(rw,rh);              // px por ponto da base (sem esticar: é vetorial)
   const W=Math.max(8,Math.round(rw*k)), H=Math.max(8,Math.round(rh*k));
@@ -5786,7 +5811,7 @@ async function capturarRegiaoPdf(rect){
     const vp=L.page.getViewport({ scale:sc });
     const bg=L.cor ? 'rgba(0,0,0,0)' : '#FFFFFF';
     lctx.setTransform(1,0,0,1,0,0); lctx.clearRect(0,0,W,H);
-    lctx.save(); lctx.translate(sx,sy);
+    lctx.save(); if(_vG()){ lctx.translate(-x0*k,-y0*k); _vCtx(lctx,bw*k,bh*k); lctx.translate(L.offset.x*bw*k,L.offset.y*bh*k); } else lctx.translate(sx,sy);
     if(L.rot){ const cx=vp.width/2, cy=vp.height/2; lctx.translate(cx,cy); lctx.rotate(L.rot*Math.PI/180); lctx.translate(-cx,-cy); }
     const fimHach=L.cor?auHachuraLeve(lctx,sc):null;
     try{ await L.page.render({ canvasContext:lctx, viewport:vp, background:bg }).promise; }catch(le){ console.warn('camada (região):', le.message||le); }
@@ -11638,8 +11663,7 @@ async function focarPin(){
   }
   const d=pageDims(), stage=$('stage'), q=_pinBase(APT_EDIT,pt);
   if(V.zoom<0.8) V.zoom=1.2;                       // aproxima o suficiente p/ enxergar
-  V.panX=q.nx*d.w*V.zoom - stage.clientWidth/2;
-  V.panY=q.ny*d.h*V.zoom - stage.clientHeight/2;
+  _vCentrar(q.nx,q.ny,stage.clientWidth,stage.clientHeight);
   fecharApt();                                     // libera a tela p/ ver o pin
   updateCss(); scheduleRender(0);
 }
@@ -11843,8 +11867,7 @@ async function clicarAptLista(i){
     const pt=a.pontos_json[0];
     if((pt.pg||1)===V.pageNum){
       const d=pageDims(), stage=$('stage'), q=_pinBase(a,pt);
-      V.panX=q.nx*d.w*V.zoom - stage.clientWidth/2;
-      V.panY=q.ny*d.h*V.zoom - stage.clientHeight/2;
+      _vCentrar(q.nx,q.ny,stage.clientWidth,stage.clientHeight);
       updateCss(); scheduleRender(0);
     }
   }
@@ -11876,8 +11899,7 @@ async function irParaApt(i){
     const pt=a.pontos_json[0];
     if((pt.pg||1)===V.pageNum){
       const d=pageDims(), stage=$('stage'), q=_pinBase(a,pt);
-      V.panX=q.nx*d.w*V.zoom - stage.clientWidth/2;
-      V.panY=q.ny*d.h*V.zoom - stage.clientHeight/2;
+      _vCentrar(q.nx,q.ny,stage.clientWidth,stage.clientHeight);
       updateCss(); scheduleRender(0);
     }
   }
@@ -13184,7 +13206,7 @@ function rvCamWin(i, anc){
   const base=i===0, cod=L.prancha.codigo||L.prancha.arquivo_nome||L.nome||'';
   const w=document.createElement('div'); w.id='rvCamWin'; w.className='rvCw';
   const sw=PALETA.map(o=>`<button title="${o.nome}" class="${(L.cor||null)===o.cor?'on':''}" style="background:${o.cor||'linear-gradient(135deg,#fff 45%,#111 55%)'}" onclick="camCor(${i},${o.cor?("'"+o.cor+"'"):'null'});rvCamWin(${i})"></button>`).join('');
-  const pos = base ? '<div class="rvMini">A base é a referência de posição: ajuste as camadas sobre ela.</div>'
+  const pos = base ? `<div class="rvCwG"><button class="rvCwB" onclick="vGirar(-90)" title="Girar 90° no sentido anti-horário">⟲ 90°</button><button class="rvCwB" onclick="vGirar(90)" title="Girar 90° no sentido horário">⟳ 90°</button></div><div class="rvMini" style="margin-top:6px">${_vG()?'Girada '+_vG()+'°. ':''}Camadas, pins, desenhos e medidas giram junto. O giro vale para todos e é o mesmo do CDE.</div>`
     : (LOCK_POS ? `<div class="rvMini" style="margin-bottom:6px">🔒 Pranchas travadas.</div><button class="rvCwB" onclick="toggleLock(false);rvCamWin(${i})">🔓 Destravar para ajustar</button>`
     : `<div class="rvCwG"><button class="rvCwB" onclick="rvCamPos(${i},'pos')">✥ Mover</button><button class="rvCwB" onclick="rvCamPos(${i},'esc')">⤡ Escala</button><button class="rvCwB" onclick="rvCamPos(${i},'aln')">⌖ Alinhar por pontos</button></div>`);
   const geo = base||!L._geo ? '' : `<div class="rvMini" style="margin-top:6px">${esc(L._geoFolha?'A folha mudou de tamanho depois de alinhada. Confira.':GEO_TXT[L._geo]||'')}${(!APP_RO&&(L._geoFolha||/inverso|via|herdado|viz/.test(L._geo)))?` <button class="rvCwB" style="padding:3px 8px;margin-left:4px" onclick="geoConfirmar(${i})">Está certo</button>`:''}</div>`;
@@ -13193,7 +13215,7 @@ function rvCamWin(i, anc){
     <div class="rvLbl">Opacidade <span id="rvCwOp" style="float:right;font-family:Consolas,monospace">${Math.round(L.opacity*100)}%</span></div>
     <input type="range" min="0.1" max="1" step="0.01" value="${L.opacity}" oninput="camOpac(${i},this.value);$('rvCwOp').textContent=Math.round(this.value*100)+'%'" style="width:100%;accent-color:var(--rvLar)">
     <div class="rvLbl">Cor</div><div class="rvCwSw">${sw}</div>
-    <div class="rvLbl">Posição e escala</div>${pos}${geo}
+    <div class="rvLbl">${base?'Girar a prancha':'Posição e escala'}</div>${pos}${geo}
     ${base ? (LAYERS.length===1?`<button class="rvCwB rvCwX" onclick="rvFechar2d()">Fechar a prancha</button>`:'') : `<button class="rvCwB rvCwX" onclick="rvCamRemover(${i})">✕ Remover camada</button>`}`;
   document.body.appendChild(w); rvIcAqui(w);
   const a=RV_CW.anc;
@@ -13232,12 +13254,12 @@ async function rvBaseTrocar(id){
 function rvTornarBase(i){
   const B=LAYERS[0], N=LAYERS[i]; if(!N||i<=0) return;
   if(N.rot){ rvAviso('Zere a rotação desta prancha antes de torná-la base.'); return; }
-  const a=pageWH(B.page), b=pageWH(N.page), k=N.scale||1, o={ x:N.offset.x, y:N.offset.y };
+  const _gv=_vG()||(+(N.prancha&&N.prancha.giro)||0), a=pageWH(B.page), b=pageWH(N.page), k=N.scale||1, o={ x:N.offset.x, y:N.offset.y };
   V.panX-=o.x*a.w*V.zoom; V.panY-=o.y*a.h*V.zoom; V.zoom=V.zoom*k*a.w/b.w;
   LAYERS.forEach(M=>{ if(M===N) return;
     M.offset={ x:(M.offset.x-o.x)/k, y:(M.offset.y-o.y)*a.h*b.w/(b.h*a.w*k) }; M.scale=M.scale/k; });
   N.offset={ x:0, y:0 }; N.scale=1; N.opacity=1; if(B.opacity>=1) B.opacity=0.7;
-  LAYERS.splice(i,1); LAYERS.unshift(N); setBaseShims(); FOCO_LI=0;
+  LAYERS.splice(i,1); LAYERS.unshift(N); setBaseShims(); FOCO_LI=0; if(_gv) fitPage();   // item 199
   LAYERS.forEach((L,k2)=>salvarEstadoCamada(L, k2>0?'par':false));   // item 153: cada camada tem o próprio relógio; os pares novos ficam como estão na tela
   renderCamadas(); F.valido=false; render(); try{ renderPins(); renderListaApts(); }catch(_){}
   rvNavRender();
@@ -14644,7 +14666,7 @@ function _mkSvg0(m, prev){
       +(d.nd?`<text x="${F(A.x)}" y="${F(A.y+h/2-6*E)}" text-anchor="middle" font-size="${F(fs*0.58)}" font-weight="700" fill="${c}">${esc(d.nd)}</text>`:'')+'</g>';
     bb=[A.x-w/2-4,A.y-h/2-6,A.x+w/2+4,A.y+h/2+6]; }
   else if(m.tipo==='gabarito' && d.a){ const mpp=(typeof TRENA!=='undefined'&&TRENA.m_por_pt)||d.mpp;
-    if(mpp){ const A=P(d.a), db=_basePageDims(), dp=pageDims(), k=(dp.w*V.zoom/db.w)/mpp, G=_mkGab(d,k,c,Math.max(1,(d.sw||1.5)*MK_ESC)), sx=d.dir==='e'?-1:1, rot=((d.rot||0)%4)*90;
+    if(mpp){ const A=P(d.a), db=_basePageDims(), dp=pageDims(), k=(dp.w*V.zoom/db.w)/mpp, G=_mkGab(d,k,c,Math.max(1,(d.sw||1.5)*MK_ESC)), sx=d.dir==='e'?-1:1, rot=((d.rot||0)%4)*90+_vG();
       g=`<g transform="translate(${F(A.x)} ${F(A.y)}) rotate(${rot}) scale(${sx} 1)">${G.svg}</g>`;
       const an=rot*Math.PI/180, cs=Math.cos(an), sn=Math.sin(an), pts=[[G.bb[0],G.bb[1]],[G.bb[2],G.bb[1]],[G.bb[2],G.bb[3]],[G.bb[0],G.bb[3]]].map(([x,y])=>{ x*=sx; return [A.x+x*cs-y*sn, A.y+x*sn+y*cs]; });
       bb=[Math.min(...pts.map(p=>p[0]))-3,Math.min(...pts.map(p=>p[1]))-3,Math.max(...pts.map(p=>p[0]))+3,Math.max(...pts.map(p=>p[1]))+3];
@@ -14687,7 +14709,7 @@ function _mkSvg0(m, prev){
         return `<path d="M${F(Q.x)} ${F(Q.y)}L${F(T.x)} ${F(T.y)}" stroke="${c}" stroke-width="${F(2.4*S)}"/><path d="M${F(T.x+nx*a*1.5)} ${F(T.y+ny*a*1.5)}L${F(T.x+ux*a)} ${F(T.y+uy*a)}L${F(T.x-ux*a)} ${F(T.y-uy*a)}Z" fill="${c}"/>`+circ(C,r,tl); };
       g=`<path d="M${F(A.x)} ${F(A.y)}L${F(B.x)} ${F(B.y)}" stroke="${c}" stroke-width="${F(1.6*S)}" fill="none"${dd(1.6*S)}/>`+ponta(A)+ponta(B);
       bb=_bbPts([A,B].concat(ext),4); }
-    else if(m.tipo==='vista'){ const r=18*S, an=(d.rot||0)*Math.PI/180, ux=Math.cos(an), uy=Math.sin(an), T={x:A.x+ux*(r+14*S),y:A.y+uy*(r+14*S)}, a=7*S;
+    else if(m.tipo==='vista'){ const r=18*S, an=((d.rot||0)+_vG())*Math.PI/180, ux=Math.cos(an), uy=Math.sin(an), T={x:A.x+ux*(r+14*S),y:A.y+uy*(r+14*S)}, a=7*S;
       g=`<path d="M${F(A.x+ux*r)} ${F(A.y+uy*r)}L${F(T.x)} ${F(T.y)}" stroke="${c}" stroke-width="${F(1.6*S)}"/><path d="M${F(T.x+ux*a*1.5)} ${F(T.y+uy*a*1.5)}L${F(T.x-uy*a)} ${F(T.y+ux*a)}L${F(T.x+uy*a)} ${F(T.y-ux*a)}Z" fill="${c}"/>`+circ(A,r,d.txt||'1',d.f||'—');
       bb=_bbPts([{x:A.x-r,y:A.y-r},{x:A.x+r,y:A.y+r},{x:T.x+ux*a*1.5,y:T.y+uy*a*1.5},{x:T.x-uy*a,y:T.y+ux*a},{x:T.x+uy*a,y:T.y-ux*a}],4); }
     else if(m.tipo==='eixo'){ const B=d.b?P(d.b):A, r=13*S, L=Math.hypot(B.x-A.x,B.y-A.y)||1, ux=(B.x-A.x)/L, uy=(B.y-A.y)/L;
@@ -14698,7 +14720,7 @@ function _mkSvg0(m, prev){
         +(L>rr+r?`<path d="M${F(A.x+ux*rr)} ${F(A.y+uy*rr)}L${F(B.x-ux*r)} ${F(B.y-uy*r)}" stroke="${c}" stroke-width="${F(1.2*S)}"/>`:'')+circ(B,r,d.txt||'1',d.f||'—');
       bb=_bbPts([{x:A.x-rr,y:A.y-rr},{x:A.x+rr,y:A.y+rr},{x:B.x-r,y:B.y-r},{x:B.x+r,y:B.y+r}],4); }
     else if(m.tipo==='norte'){ const r=22*S;
-      g=`<g transform="rotate(${+(d.rot||0)} ${F(A.x)} ${F(A.y)})"><circle cx="${F(A.x)}" cy="${F(A.y)}" r="${F(r)}" fill="#fff" fill-opacity=".85" stroke="${c}" stroke-width="${F(1.4*S)}"/><path d="M${F(A.x)} ${F(A.y-r*.82)}L${F(A.x+r*.34)} ${F(A.y+r*.52)}L${F(A.x)} ${F(A.y+r*.28)}L${F(A.x-r*.34)} ${F(A.y+r*.52)}Z" fill="${c}"/><text x="${F(A.x)}" y="${F(A.y-r-7*S)}" text-anchor="middle" font-size="${F(11*S)}" font-weight="800" fill="${c}">N</text></g>`;
+      g=`<g transform="rotate(${+(d.rot||0)+_vG()} ${F(A.x)} ${F(A.y)})"><circle cx="${F(A.x)}" cy="${F(A.y)}" r="${F(r)}" fill="#fff" fill-opacity=".85" stroke="${c}" stroke-width="${F(1.4*S)}"/><path d="M${F(A.x)} ${F(A.y-r*.82)}L${F(A.x+r*.34)} ${F(A.y+r*.52)}L${F(A.x)} ${F(A.y+r*.28)}L${F(A.x-r*.34)} ${F(A.y+r*.52)}Z" fill="${c}"/><text x="${F(A.x)}" y="${F(A.y-r-7*S)}" text-anchor="middle" font-size="${F(11*S)}" font-weight="800" fill="${c}">N</text></g>`;
       const e=r+16*S; bb=[A.x-e,A.y-e,A.x+e,A.y+e]; }
     else if(m.tipo==='revisao'){ const h=26*S, w=h*1.15;
       g=`<path d="M${F(A.x)} ${F(A.y-h*.62)}L${F(A.x+w/2)} ${F(A.y+h*.38)}L${F(A.x-w/2)} ${F(A.y+h*.38)}Z" fill="#fff" stroke="${c}" stroke-width="${F(1.8*S)}" stroke-linejoin="round"/><text x="${F(A.x)}" y="${F(A.y+h*.1)}" text-anchor="middle" dominant-baseline="central" font-size="${F(12*S)}" font-weight="800" fill="${c}">${esc(d.txt||'1')}</text>`;
@@ -15091,7 +15113,7 @@ function _mkSetasTecla(e){
   if(!_mkSetas){ const objs=mkSelObjs().filter(o=>mkSelecionavel(o)).concat(MARCS.filter(m=>m.tipo==='balao'&&(m.dados||{}).preso&&MK_SELS.has(m.dados.preso)&&!MK_SELS.has(m.id)));
     if(!objs.length) return; _mkSetas={ itens:objs.map(o=>({o, d0:JSON.parse(JSON.stringify(o.dados||{}))})), aA:mkAlvo()==='apt'&&APT_EDIT?JSON.stringify(APT_EDIT.drawings_json||[]):null }; }
   e.preventDefault(); e.stopImmediatePropagation();
-  const D=pageDims(), px=e.shiftKey?10:1, k=e.key, dx=(k==='ArrowLeft'?-px:k==='ArrowRight'?px:0)/(D.w*V.zoom), dy=(k==='ArrowUp'?-px:k==='ArrowDown'?px:0)/(D.h*V.zoom), mv=q=>q&&({nx:q.nx+dx,ny:q.ny+dy});
+  const px=e.shiftKey?10:1, k=e.key, _s0=screenToPage(0,0), _s1=screenToPage(k==='ArrowLeft'?-px:k==='ArrowRight'?px:0, k==='ArrowUp'?-px:k==='ArrowDown'?px:0), dx=_s1.nx-_s0.nx, dy=_s1.ny-_s0.ny, mv=q=>q&&({nx:q.nx+dx,ny:q.ny+dy});
   _mkSetas.itens.forEach(({o})=>{ const d=JSON.parse(JSON.stringify(o.dados||{}));
     if(o.tipo==='chamada') d.b=mv(d.b); else { if(d.a) d.a=mv(d.a); if(d.b) d.b=mv(d.b); if(d.pts) d.pts=d.pts.map(mv); }
     o.dados=d; if(o._ad!=null && APT_EDIT) APT_EDIT.drawings_json[o._ad]=mkParaDesenho(o); });
@@ -15385,7 +15407,7 @@ async function mkIr(id){
   if((m.pg||1)!==V.pageNum){ V.pageNum=m.pg||1; try{ F.valido=false; await carregarPagina(); }catch(_){} }
   const d=m.dados||{}, ps=[d.a,d.b].concat(d.pts||[]).filter(Boolean); if(ps.length){
     const cx=ps.reduce((s,p)=>s+p.nx,0)/ps.length, cy=ps.reduce((s,p)=>s+p.ny,0)/ps.length, dm=pageDims(), stg=$('stage');
-    V.panX=cx*dm.w*V.zoom-stg.clientWidth/2; V.panY=cy*dm.h*V.zoom-stg.clientHeight/2; updateCss(); scheduleRender(0); }
+    _vCentrar(cx,cy,stg.clientWidth,stg.clientHeight); updateCss(); scheduleRender(0); }
   mkRender();
 }
 
@@ -15632,7 +15654,7 @@ async function _mkSvgImg(svg, W, H){
   try{ return await new Promise((ok,er)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=er; i.src=url; }); } finally{ setTimeout(()=>URL.revokeObjectURL(url),2000); }
 }
 async function _mkCapturaPagina(prog){
-  const st=$('stage'), cv=$('pdfCanvas'), W=st.clientWidth, H=st.clientHeight, d=pageDims();
+  const st=$('stage'), cv=$('pdfCanvas'), W=st.clientWidth, H=st.clientHeight, d=_vDims();   // item 199
   const Z=Math.min(4, 3400/Math.max(d.w,d.h)), TW=Math.round(d.w*Z), TH=Math.round(d.h*Z);
   const out=document.createElement('canvas'); out.width=TW; out.height=TH; const c=out.getContext('2d'); c.fillStyle='#fff'; c.fillRect(0,0,TW,TH);
   const nx=Math.ceil(TW/W), ny=Math.ceil(TH/H);
@@ -16170,13 +16192,13 @@ async function reuRecorte(id, o){ o=o||{};
   try{
     const W=Math.min(st.clientWidth,640), H=Math.min(st.clientHeight,400);
     let P=((b.pg||1)===V.pageNum)?pageToScreen(b.dados.a.nx,b.dados.a.ny):null;
-    const visto=P && P.x>40 && P.y>40 && P.x<st.clientWidth-40 && P.y<st.clientHeight-40, perto=W/(V.zoom*pageDims().w)<=0.3;
+    const visto=P && P.x>40 && P.y>40 && P.x<st.clientWidth-40 && P.y<st.clientHeight-40, perto=W/(V.zoom*_vDims().w)<=0.3;
     if(o.auto && !(visto && perto)) return false;   // de longe o recorte pegaria a planta toda: fica para o Encerrar
     MK_SELS=new Set();
     if(!o.auto){ mexeu=true;
       if((b.pg||1)!==V.pageNum){ V.pageNum=b.pg||1; F.valido=false; await carregarPagina(); }
-      const dm=pageDims(); V.zoom=Math.max(V.zoom, W/(dm.w*0.16)); const dz=pageDims();
-      V.panX=b.dados.a.nx*dz.w*V.zoom-st.clientWidth/2; V.panY=b.dados.a.ny*dz.h*V.zoom-st.clientHeight/2; updateCss(); scheduleRender(0); await _mkEsperaRender();
+      const dm=_vDims(); V.zoom=Math.max(V.zoom, W/(dm.w*0.16));
+      _vCentrar(b.dados.a.nx,b.dados.a.ny,st.clientWidth,st.clientHeight); updateCss(); scheduleRender(0); await _mkEsperaRender();
       P=pageToScreen(b.dados.a.nx,b.dados.a.ny); }
     try{ renderDrawings(); }catch(_){}   // item 190: as marcações já acompanham o zoom do recorte
     const x0=Math.max(0,Math.min(st.clientWidth-W,P.x-W/2)), y0=Math.max(0,Math.min(st.clientHeight-H,P.y-H/2));
@@ -16452,7 +16474,7 @@ function rqCapturar(){
   if(LAYERS.length && V.page){ const dm=pageDims();
     e.camadas=LAYERS.map(L=>({ doc:L.prancha.cde_documento_id||null, vis:L.visible!==false, op:L.opacity, cor:L.cor||null }));
     e.pg=V.pageNum; e.foco=(LAYERS[FOCO_LI]&&LAYERS[FOCO_LI].prancha.cde_documento_id)||null;
-    e.cx=(V.panX+W/2)/(dm.w*V.zoom); e.cy=(V.panY+H/2)/(dm.h*V.zoom); e.fw=W/(dm.w*V.zoom); e.mk=!MK_OCULTA; }
+    { const c0=screenToPage(W/2,H/2); e.cx=c0.nx; e.cy=c0.ny; e.fw=W/(_vDims().w*V.zoom); } e.mk=!MK_OCULTA; }
   try{ const C=F3D&&F3D.corte; if(F3D_MODO && C && C.ancora && C.normal) e.corte={ a:[C.ancora.x,C.ancora.y,C.ancora.z], n:[C.normal.x,C.normal.y,C.normal.z], inv:!!C.inv }; }catch(_){}
   try{ if(F3D_MODO && F3D && F3D._isolado && F3D._ultimaSelecao){ const sel={}; let n=0;   // seleção isolada = contexto na apresentação (por documento do CDE)
     for(const [mi,ids] of Object.entries(F3D._ultimaSelecao)){ const m=(F3D.modelos||[])[mi]; if(m&&m.documentoId&&ids&&ids.length&&n<3000){ sel[m.documentoId]=ids.slice(0,3000-n); n+=sel[m.documentoId].length; } }
@@ -16474,7 +16496,7 @@ async function rqAplicar(e){
     try{ renderCamadas(); }catch(_){}
     if(e.pg && e.pg!==V.pageNum){ V.pageNum=e.pg; F.valido=false; try{ await carregarPagina(); }catch(_){} }
     if(V.page && e.regiao && (!e.regiao.pg||e.regiao.pg===V.pageNum)) rqEnquadrarReg(e.regiao);
-    else if(V.page && e.fw){ const st=$('stage'), W=st.clientWidth, H=st.clientHeight, dm=pageDims(); V.zoom=W/(dm.w*e.fw); V.panX=e.cx*dm.w*V.zoom-W/2; V.panY=e.cy*dm.h*V.zoom-H/2; }
+    else if(V.page && e.fw){ const st=$('stage'), W=st.clientWidth, H=st.clientHeight, dm=_vDims(); V.zoom=W/(dm.w*e.fw); _vCentrar(e.cx,e.cy,W,H); }
     MK_OCULTA=e.mk===false; F.valido=false; updateCss(); scheduleRender(0); try{ render(); mkRender(); renderPins(); }catch(_){}
   }
   if(so3d || e.modo==='split'){ try{ await _anRestaurar3D({ modelos:e.modelos||[], vista:{ modo:e.modo, cam:e.cam, prim:e.prim } }); }catch(err){ console.warn('vista 3D:',err); }
@@ -16708,7 +16730,7 @@ async function rqIr(i){ const P=RQ_PRES; if(!P) return; i=Math.max(0,Math.min(P.
     rqRegTirar(); if(s.c) await rqAplicar(s.c.estado);
     if(s.c && s.c.tipo==='v2d' && (s.c.estado||{}).regiao) rqRegMostrar(s.c.estado.regiao,{ label:s.n+' · '+(s.c.titulo||'') });
     else if(s.p){ await rqAplicar(P.snap); const a=s.p.apt, pt=(a.pontos_json||[]).find(x=>x&&!x.k3d&&x.nx!=null&&_pinVisivel(a,x));
-      if(pt){ if((pt.pg||1)!==V.pageNum){ V.pageNum=pt.pg||1; F.valido=false; await carregarPagina(); } const st=$('stage'), dm=pageDims(), q=_pinBase(a,pt); V.zoom=st.clientWidth/(dm.w*.28); V.panX=q.nx*dm.w*V.zoom-st.clientWidth/2; V.panY=q.ny*dm.h*V.zoom-st.clientHeight/2; updateCss(); scheduleRender(0); } }
+      if(pt){ if((pt.pg||1)!==V.pageNum){ V.pageNum=pt.pg||1; F.valido=false; await carregarPagina(); } const st=$('stage'), dm=_vDims(), q=_pinBase(a,pt); V.zoom=st.clientWidth/(dm.w*.28); _vCentrar(q.nx,q.ny,st.clientWidth,st.clientHeight); updateCss(); scheduleRender(0); } }
     if(s.c && !s.c.visto && rqPode()){ s.c.visto=true; rqCardSalvar(s.c.id,{visto:true}); }
   }catch(e){ console.warn('apresentar:',e); }
   P.vistos.add(s.id); rqBarra();
@@ -16746,7 +16768,7 @@ function rqVerQuadro(){ rqRender(); setTimeout(rqAjustar,30); }
 // Palco mudou de tamanho (abrir/fechar o lado, janela): a vista travada mantém o enquadramento guardado.
 let _rqRsz=null; window.addEventListener('resize',()=>{ clearTimeout(_rqRsz); _rqRsz=setTimeout(()=>{ const P=RQ_PRES, s=P&&P.passos[P.i], e=s&&s.c&&s.c.estado;
   if(!P||!P.lock||!e||!(e.fw||e.regiao)||e.modo==='3d'||!V.page||F3D_MODO) return; const st=$('stage'), W=st.clientWidth, H=st.clientHeight, dm=pageDims();
-  if(e.regiao) rqEnquadrarReg(e.regiao); else { V.zoom=W/(dm.w*e.fw); V.panX=e.cx*dm.w*V.zoom-W/2; V.panY=e.cy*dm.h*V.zoom-H/2; } F.valido=false; updateCss(); scheduleRender(0); try{ renderPins(); mkRender(); }catch(_){} },250); });
+  if(e.regiao) rqEnquadrarReg(e.regiao); else { V.zoom=W/(_vDims().w*e.fw); _vCentrar(e.cx,e.cy,W,H); } F.valido=false; updateCss(); scheduleRender(0); try{ renderPins(); mkRender(); }catch(_){} },250); });
 async function rqSair(){ const P=RQ_PRES; if(!P) return; RQ_PRES=null; rqRegTirar(); document.body.classList.remove('rqPresOn','rqLivre'); rqBarra(); rvAviso('Voltando para a análise…'); try{ await rqAplicar(P.snap); }catch(_){} rvAviso('Apresentação encerrada. Os itens anotados estão na aba Ata.'); }
 // Viewport travada: zoom e arraste não mexem (balão, marcação, pin e régua continuam valendo).
 function rqTrava(e){ const P=RQ_PRES; if(!P||!P.lock) return; const s=P.passos[P.i]; if(!s||!s.c) return;
@@ -16786,8 +16808,8 @@ function _rqRegNorm(r){ const cl=v=>Math.max(0,Math.min(1,v)); return { x0:cl(Ma
 function _rqRegM(r){ try{ const mpp=TRENA&&TRENA.m_por_pt; if(!mpp||!V.page) return null; const D=_basePageDims(); return [ (r.x1-r.x0)*D.w*mpp, (r.y1-r.y0)*D.h*mpp ]; }catch(_){ return null; } }
 // Enquadra a região na tela, com folga (m = fração de cada lado).
 function rqEnquadrarReg(reg, m){ const st=$('stage'); if(!st||!V.page) return; const W=st.clientWidth, H=st.clientHeight, dm=pageDims(); m=m==null?.18:m;
-  const rw=Math.max(1e-4,reg.x1-reg.x0)*dm.w, rh=Math.max(1e-4,reg.y1-reg.y0)*dm.h;
-  V.zoom=Math.min(W/(rw*(1+2*m)), H/(rh*(1+2*m))); V.panX=(reg.x0+reg.x1)/2*dm.w*V.zoom-W/2; V.panY=(reg.y0+reg.y1)/2*dm.h*V.zoom-H/2; }
+  const _g=_vG()%180, ex=Math.max(1e-4,reg.x1-reg.x0)*dm.w, ey=Math.max(1e-4,reg.y1-reg.y0)*dm.h, rw=_g?ey:ex, rh=_g?ex:ey;   // item 199: folha girada
+  V.zoom=Math.min(W/(rw*(1+2*m)), H/(rh*(1+2*m))); _vCentrar((reg.x0+reg.x1)/2,(reg.y0+reg.y1)/2,W,H); }
 // Retângulo tracejado na prancha (acompanha zoom e arraste). ajuste = cantos arrastáveis.
 function rqRegMostrar(reg, o){ rqRegTirar(); o=o||{}; const st=$('stage'); if(!st||!reg) return; const el=document.createElement('div'); el.id='rqReg'; if(o.ajuste) el.className='aj';
   el.innerHTML=(o.label?`<span class="l">${esc(o.label)}</span>`:'')+(o.ajuste?['nw','ne','sw','se'].map(k=>`<i class="h ${k}" data-k="${k}"></i>`).join(''):'');
@@ -17117,7 +17139,7 @@ function ronCenaAtual(){ const split=document.body.classList.contains('split'), 
   if(modo!=='2d'){ c.prim=split?SPLIT_PRIM:null; c.modelos=((F3D&&F3D.modelos)||[]).map(x=>({ documento_id:x.documentoId||null, arquivo_id:x.arquivoId||null, revisao_id:x.revisaoId||null, codigo:x.nome||'' }));
     try{ const C=F3D&&F3D.corte; if(C&&C.ancora&&C.normal) c.corte={ a:[C.ancora.x,C.ancora.y,C.ancora.z].map(_r4), n:[C.normal.x,C.normal.y,C.normal.z].map(_r4), inv:!!C.inv }; }catch(_){} }
   return c; }
-function ronVistaAtual(){ const st=$('stage'); if(!V.page||!st||!st.clientWidth) return null; const W=st.clientWidth, H=st.clientHeight, dm=pageDims(); return { cx:_r4((V.panX+W/2)/(dm.w*V.zoom)), cy:_r4((V.panY+H/2)/(dm.h*V.zoom)), fw:_r4(W/(dm.w*V.zoom)), fh:_r4(H/(dm.h*V.zoom)) }; }
+function ronVistaAtual(){ const st=$('stage'); if(!V.page||!st||!st.clientWidth) return null; const W=st.clientWidth, H=st.clientHeight, dm=_vDims(), c0=screenToPage(W/2,H/2); return { cx:_r4(c0.nx), cy:_r4(c0.ny), fw:_r4(W/(dm.w*V.zoom)), fh:_r4(H/(dm.h*V.zoom)) }; }
 function ronCamAtual(){ try{ if(F3D_MODO&&F3D&&F3D.camera&&F3D.controls){ const c=F3D.camera.position, t=F3D.controls.target; return { p:[c.x,c.y,c.z].map(_r4), t:[t.x,t.y,t.z].map(_r4) }; } }catch(_){} return null; }
 function ronSigItens(){ return JSON.stringify(REU_ITENS.filter(i=>!i._tmp).map(i=>[i.id,i.numero,i.tipo,i.texto,i.resp_disc,i.prazo,!!i.proposta])); }
 function ronTick(){
@@ -17175,8 +17197,8 @@ async function ronAplicarCena(){
 }
 function ronOcupado(){ return !!(_mk||_mkPoly||_mkCh||_mkMove||document.querySelector('#stage .mkInp')); }
 function ronAplicarVista(forca){ const m=RON, v=m&&m.vista; if(!v||!v.fw||!v.fh||!V.page||(!forca&&ronOcupado())) return;
-  const st=$('stage'), W=st.clientWidth, H=st.clientHeight; if(!W||!H) return; const dm=pageDims();
-  V.zoom=Math.min(20,Math.max(.02,Math.min(W/(dm.w*v.fw),H/(dm.h*v.fh)))); V.panX=v.cx*dm.w*V.zoom-W/2; V.panY=v.cy*dm.h*V.zoom-H/2; updateCss(); scheduleRender(140); }
+  const st=$('stage'), W=st.clientWidth, H=st.clientHeight; if(!W||!H) return; const dm=_vDims();
+  V.zoom=Math.min(20,Math.max(.02,Math.min(W/(dm.w*v.fw),H/(dm.h*v.fh)))); _vCentrar(v.cx,v.cy,W,H); updateCss(); scheduleRender(140); }
 function ronAplicarCam(){ const m=RON, k=m&&m.cam; try{ if(k&&k.p&&F3D_MODO&&F3D&&F3D.camera&&F3D.controls){ const c=F3D.controls, dp=c.enableDamping; c.enableDamping=false; c.update();   // gasta a inércia do giro antes de posicionar
   F3D.camera.position.set(...k.p); c.target.set(...k.t); c.update(); c.enableDamping=dp; if(F3D.fragments) F3D.fragments.update(true); } }catch(e){ console.warn('câmera da reunião:',e); } }
 
