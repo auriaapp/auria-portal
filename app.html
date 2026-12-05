@@ -272,6 +272,12 @@
   .pr3dB{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:7px;color:#e2e8f0;font-size:11px;padding:5px 9px;cursor:pointer}
   .pr3dB:hover{border-color:#F28C28}.pr3dB.pri{background:#F28C28;border-color:#F28C28;color:#1a1205;font-weight:800}
   .pr3dPasso{margin-top:9px;border:1px solid rgba(242,140,40,.5);background:rgba(242,140,40,.12);border-radius:7px;padding:6px 8px;font-size:11.5px;color:#fde7cf}
+  #pr3dBarra{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:8;display:flex;gap:7px;align-items:center;max-width:calc(100% - 24px);flex-wrap:wrap;justify-content:center;
+    background:rgba(14,23,38,.95);border:1px solid rgba(242,140,40,.5);border-radius:9px;padding:6px 9px;font-size:12px;color:#fde7cf;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+  #pr3dBarra .t{padding:0 4px}
+  .pr3dMira{position:absolute;z-index:6;width:12px;height:12px;margin:-6px 0 0 -6px;border:2px solid #F28C28;pointer-events:none;box-shadow:0 0 0 1px rgba(0,0,0,.6)}
+  .pr3dMira.face{border-radius:50%;width:10px;height:10px;margin:-5px 0 0 -5px;opacity:.75}
+  body.pr3dMirando #stage, body.pr3dMirando3 #f3dCanvas{cursor:crosshair}
   .pr3dMk{position:absolute;z-index:6;transform:translate(-50%,-140%);background:#F28C28;color:#1a1205;font:800 11px Consolas,monospace;border-radius:5px;padding:0 5px;pointer-events:none}
   .f3d-cfg .seg{display:flex;background:rgba(255,255,255,.08);border-radius:7px;padding:2px}
   .f3d-cfg .seg button{flex:1;background:transparent;border:none;color:#cbd5e1;padding:4px 8px;
@@ -4062,6 +4068,7 @@ async function mudarPagina(delta){
     if(dist>=5 || !V.page || !PRANCHA) return;           // arrasto = pan, não clique
     const r=stage.getBoundingClientRect();
     const pt=screenToPage(e.clientX-r.left, e.clientY-r.top);
+    if(PR3D._t2 && performance.now()-PR3D._t2<500) return;   // item 156: clique já tratado pela escuta própria (pr3dLigarMira)
     if(PR3D.pick && pr3dPick2D(pt)) return;              // item 156: ponto da prancha para o alinhamento com o 3D
     // 1) Coleta de ponto p/ ALINHAMENTO (barra Posição/Escala/Alinhar)
     if(ALIGN.picking){ alignOnClick(pt, e.clientX-r.left, e.clientY-r.top); return; }
@@ -7395,6 +7402,7 @@ const PR3D_ALT=1.2, PR3D_ESC50=50*0.0254/72;
 let PR3D={ on:false, aberto:false, modo:'corte', ap:'linhas', opac:0.85, pid:null, row:null, pav:null, pavOrig:'', andares:[], andar:0,
   folha:null, pick:null, pp:[], pq:[], pw:[], rec:null, pend:null, corteMeu:false, msg:'', carregando:false, vx:null };
 function pr3dReset(){
+  try{ pr3dVistaFim(); }catch(_){} PR3D.hov2=null; const pb=$('pr3dBarra'); if(pb) pb.remove();
   pr3dDetLimpar(); if(PR3D_DET.raf){ cancelAnimationFrame(PR3D_DET.raf); PR3D_DET.raf=0; }
   try{ if(F3D && B3) B3.pranchaRemover(F3D); }catch(_){}
   pr3dMarcasLimpar(); PR3D.her=null; PR3D.on=false; PR3D.aberto=false; PR3D.pick=null; PR3D.pend=null; PR3D.pid=null; PR3D.row=null; PR3D.corteMeu=false; PR3D.hachAntes=null;
@@ -7713,10 +7721,77 @@ async function pr3dAlinhar(){
   if(pr3dYProj()==null){ rvAviso('Escolha o pavimento (ou digite a cota) antes de alinhar.'); return; }
   PR3D.pend=null; PR3D.pp=[]; PR3D.pq=[]; PR3D.pw=[]; pr3dMarcasLimpar(); PR3D.pick='a2';
   if(!document.body.classList.contains('split')){ try{ await f3dSplitToggle(); }catch(_){} }
-  pr3dSetModo('planta'); renderDrawings();
+  PR3D.aberto=false;   // o painel recolhe: o passo e os botões vão para a barra embaixo do 3D (como no mockup)
+  pr3dSetModo('corte'); pr3dVistaTopo(); renderDrawings();
+  pr3dLigarMira();
   pr3dVertices(LAYERS[0].page).catch(()=>{});   // ímã do 2D: vértices do desenho
 }
-function pr3dCancelar(){ PR3D.pick=null; PR3D.pend=null; PR3D.pp=[]; PR3D.pq=[]; PR3D.pw=[]; pr3dMarcasLimpar(); pr3dMontar(false); pr3dRender(); renderDrawings(); }
+function pr3dCancelar(){ PR3D.pick=null; PR3D.pend=null; PR3D.pp=[]; PR3D.pq=[]; PR3D.pw=[]; PR3D.hov2=null; PR3D.aberto=true; pr3dMarcasLimpar(); pr3dVistaFim(); pr3dMontar(false); pr3dRender(); renderDrawings(); }
+// Barra do passo, embaixo do 3D, enquanto se alinha (o painel fica recolhido e não tapa o modelo).
+function pr3dBarra(){
+  let b=$('pr3dBarra'); const pk=PR3D.on && pr3dPode() ? PR3D.pick : null;
+  if(!pk || !F3D){ if(b) b.remove(); return; }
+  if(!b || !b.isConnected){ b=document.createElement('div'); b.id='pr3dBarra'; (F3D.cont||$('bimBody')).appendChild(b); }
+  let h='<span class="t">'+esc(PR3D.msgF||PR3D_PASSO[pk]||'')+'</span>';
+  if(pk==='r1'||pk==='r2') h+='<button class="pr3dB" onclick="pr3dPularRecorte()">Pular</button>';
+  if(pk==='ok') h+='<button class="pr3dB pri" onclick="pr3dGravar()">Gravar</button><button class="pr3dB" onclick="pr3dTerceiro()">Conferir 3º ponto</button>';
+  h+='<button class="pr3dB" onclick="pr3dCancelar()">Cancelar</button>';
+  b.innerHTML=h;
+}
+// ── Mirar os pontos (pedido 2026-12-04: "não consegui selecionar os pontos na prancha") ──
+// Enquanto se alinha: (1) o 3D fica de topo com lente estreita (4°, quase ortogonal) e giro
+// travado — pan e zoom seguem; ao terminar volta a lente de antes, mantendo o enquadramento;
+// (2) passar o mouse mostra o vértice que o ímã vai pegar, na prancha e no modelo;
+// (3) o clique na prancha tem escuta própria: antes dependia do arrasto do palco 2D e se
+// perdia quando outra ferramenta do 2D estava ativa ou a mão mexia uns pixels.
+function pr3dVistaTopo(){
+  if(!F3D || !PR3D.folha) return;
+  const C=F3D.camera, K=F3D.controls;
+  if(!PR3D._cam) PR3D._cam={ fov:C.fov, near:C.near, far:C.far, rot:K.enableRotate };
+  const T=pr3dT(), [u0,v0,u1,v1]=PR3D.folha.R, [bx,by,bz]=B3.origemProjeto(F3D), c=pr3dW(T,(u0+u1)/2,(v0+v1)/2);
+  const lado=Math.hypot(T.a,T.b)*Math.max(u1-u0,v1-v0), y=(PR3D.ysPlano&&PR3D.ysPlano[0]!=null?PR3D.ysPlano[0]:pr3dYProj())+by;
+  const fov=4, d=lado*0.6/Math.tan(fov*Math.PI/360);
+  C.fov=fov; C.near=1; C.far=d*4; C.position.set(c[0]+bx, y+d, c[1]+bz+d*1e-4); C.updateProjectionMatrix();
+  K.target.set(c[0]+bx, y, c[1]+bz); K.enableRotate=false; K.update(); F3D.fragments.update(true).catch(()=>{});
+}
+function pr3dVistaFim(){
+  const s=PR3D._cam; pr3dMiraEsconde(); if(!s || !F3D) return; PR3D._cam=null;
+  const C=F3D.camera, K=F3D.controls, dir=C.position.clone().sub(K.target), d=dir.length();
+  const nd=d*Math.tan(C.fov*Math.PI/360)/Math.tan(s.fov*Math.PI/360);   // mesma área na tela com a lente de antes
+  C.position.copy(K.target).add(dir.setLength(nd)); C.fov=s.fov; C.near=s.near; C.far=Math.max(s.far, nd*4); C.updateProjectionMatrix();
+  K.enableRotate=s.rot!==false; K.update(); F3D.fragments.update(true).catch(()=>{});
+}
+const pr3dFase2D=()=>/2$|^r/.test(PR3D.pick||''), pr3dFase3D=()=>/3$/.test(PR3D.pick||'');
+function pr3dLigarMira(){
+  const st=$('stage');
+  if(st && !st._pr3dMira){ st._pr3dMira=true; let dn=null, fila=null, raf=0;
+    st.addEventListener('pointerdown', e=>{ dn=(e.button===0 && pr3dFase2D()) ? { x:e.clientX, y:e.clientY } : null; }, true);
+    window.addEventListener('pointerup', e=>{ const d=dn; dn=null;
+      if(!d || !pr3dFase2D() || Math.hypot(e.clientX-d.x, e.clientY-d.y)>=6) return;
+      const r=st.getBoundingClientRect(); if(pr3dPick2D(screenToPage(e.clientX-r.left, e.clientY-r.top))) PR3D._t2=performance.now(); }, true);
+    window.addEventListener('pointermove', e=>{
+      if(!pr3dFase2D()){ if(PR3D.hov2){ PR3D.hov2=null; renderDrawings(); } return; }
+      fila=e; if(raf) return; raf=requestAnimationFrame(()=>{ raf=0; const ev=fila, r=st.getBoundingClientRect();
+        const dentro=ev.clientX>=r.left && ev.clientX<=r.right && ev.clientY>=r.top && ev.clientY<=r.bottom;
+        let h=null; if(dentro && V.page){ const pt=screenToPage(ev.clientX-r.left, ev.clientY-r.top), { w, h:hh }=pageWH(V.page); h=pr3dIma2D(pt.nx*w, pt.ny*hh); }
+        const mudou=JSON.stringify(h)!==JSON.stringify(PR3D.hov2); PR3D.hov2=h; if(mudou) renderDrawings(); }); });
+  }
+  const cv=F3D && F3D.canvas;
+  if(cv && !cv._pr3dMira){ cv._pr3dMira=true; let fila=null, ocup=false;
+    cv.addEventListener('pointermove', e=>{ if(!pr3dFase3D()){ pr3dMiraEsconde(); return; } fila=e; if(ocup) return; ocup=true;
+      requestAnimationFrame(async()=>{ try{ const r=await B3.pontoComIma(F3D, fila, 14); pr3dMiraMostra(r&&r.p, r&&r.ima); }catch(_){} ocup=false; }); });
+    cv.addEventListener('pointerleave', ()=>pr3dMiraEsconde());
+  }
+}
+// Marca do vértice sob o mouse no 3D: quadrado laranja = vértice do corte/canto; anel = só a face (sem canto perto).
+function pr3dMiraMostra(p, ima){
+  if(!p || !F3D || !pr3dFase3D()){ pr3dMiraEsconde(); return; }
+  let el=PR3D._mira; if(!el || !el.isConnected){ el=document.createElement('div'); el.className='pr3dMira'; (F3D.cont||$('bimBody')).appendChild(el); PR3D._mira=el; }
+  const q=p.clone().project(F3D.camera), c=F3D.canvas;
+  el.classList.toggle('face', ima==='face'); el.style.display=q.z>1?'none':'';
+  el.style.left=((q.x*.5+.5)*c.clientWidth)+'px'; el.style.top=((-q.y*.5+.5)*c.clientHeight)+'px';
+}
+function pr3dMiraEsconde(){ if(PR3D._mira) PR3D._mira.style.display='none'; }
 // Vértices das linhas do PDF (pontos da folha), para o ímã do lado 2D. Mesma leitura do
 // motor da calibragem automática (item 145). Fica guardado na página.
 async function pr3dVertices(page){
@@ -7732,11 +7807,16 @@ async function pr3dVertices(page){
     else if(f===O.constructPath){ const os=a[0], c=a[1]; let k=0;
       for(const o of os){ if(o===O.moveTo||o===O.lineTo){ pt(c[k],c[k+1]); k+=2; } else if(o===O.curveTo){ k+=4; pt(c[k],c[k+1]); k+=2; } else if(o===O.curveTo2||o===O.curveTo3){ k+=2; pt(c[k],c[k+1]); k+=2; }
         else if(o===O.rectangle){ const x=c[k],y=c[k+1],w=c[k+2],h=c[k+3]; pt(x,y); pt(x+w,y); pt(x,y+h); pt(x+w,y+h); k+=4; } } } }
-  page._pr3dVx=Float32Array.from(out); return page._pr3dVx;
+  const vx=Float32Array.from(out), G=new Map(), CEL=8;   // grade de 8 pt: o ímã acompanha o mouse sem varrer tudo
+  for(let i=0;i<vx.length;i+=2){ const k=Math.floor(vx[i]/CEL)*100000+Math.floor(vx[i+1]/CEL); const a=G.get(k); if(a) a.push(i); else G.set(k,[i]); }
+  page._pr3dGrade={ G, CEL }; page._pr3dVx=vx; return vx;
 }
 function pr3dIma2D(u,v){
-  const vx=LAYERS[0].page._pr3dVx, R=14/(V.zoom||1); if(!vx) return null;
-  let best=-1, bd=R*R; for(let i=0;i<vx.length;i+=2){ const dx=vx[i]-u, dy=vx[i+1]-v, d=dx*dx+dy*dy; if(d<bd){ bd=d; best=i; } }
+  const pg=LAYERS[0].page, vx=pg._pr3dVx, gr=pg._pr3dGrade, R=14/(V.zoom||1); if(!vx || !gr) return null;
+  const { G, CEL }=gr, c0=Math.floor((u-R)/CEL), c1=Math.floor((u+R)/CEL), r0=Math.floor((v-R)/CEL), r1=Math.floor((v+R)/CEL);
+  let best=-1, bd=R*R;
+  for(let cx=c0;cx<=c1;cx++) for(let cy=r0;cy<=r1;cy++){ const a=G.get(cx*100000+cy); if(!a) continue;
+    for(const i of a){ const dx=vx[i]-u, dy=vx[i+1]-v, d=dx*dx+dy*dy; if(d<bd){ bd=d; best=i; } } }
   return best<0?null:{ u:vx[best], v:vx[best+1] };
 }
 // Clique no 2D durante o alinhamento (chamado do mouseup do palco). true = consumiu.
@@ -7783,7 +7863,7 @@ async function pr3dGravar(){
     atualizado_em:new Date().toISOString(), atualizado_por:USER.id };
   const { error }=await sb.from('prancha_modelo_auria').upsert(row,{ onConflict:'empreendimento_id,prancha_id' });
   if(error){ rvAviso('Não consegui gravar: '+(error.message||error)); return; }
-  PR3D.row=row; PR3D.pend=null; PR3D.pick=null; PR3D.cotaMan=null; pr3dMarcasLimpar(); pr3dMontar(false); pr3dRender(); renderDrawings();
+  PR3D.row=row; PR3D.pend=null; PR3D.pick=null; PR3D.cotaMan=null; PR3D.hov2=null; PR3D.aberto=true; pr3dMarcasLimpar(); pr3dVistaFim(); pr3dMontar(false); pr3dRender(); renderDrawings();
   rvAviso('Alinhamento da prancha com o modelo gravado.');
 }
 async function pr3dGravarCota(){
@@ -7796,6 +7876,9 @@ async function pr3dGravarCota(){
 function pr3dSvg2D(){
   if(!PR3D.pick || !V.page) return '';
   const { w, h }=pageWH(V.page); let out='';
+  if(PR3D.hov2 && pr3dFase2D()){ const s=pageToScreen(PR3D.hov2.u/w, PR3D.hov2.v/h), x=s.x.toFixed(1), y=s.y.toFixed(1);
+    out+=`<rect x="${(s.x-6).toFixed(1)}" y="${(s.y-6).toFixed(1)}" width="12" height="12" fill="none" stroke="#F28C28" stroke-width="2"/>`
+      +`<path d="M${x} ${(s.y-12).toFixed(1)}V${(s.y-7).toFixed(1)}M${x} ${(s.y+7).toFixed(1)}V${(s.y+12).toFixed(1)}M${(s.x-12).toFixed(1)} ${y}H${(s.x-7).toFixed(1)}M${(s.x+7).toFixed(1)} ${y}H${(s.x+12).toFixed(1)}" stroke="#F28C28" stroke-width="1.5"/>`; }
   PR3D.pp.forEach((p,i)=>{ const s=pageToScreen(p.u/w, p.v/h), t=p.r?'':'ABC'[PR3D.pp.filter(x=>!x.r).indexOf(p)];
     out+=`<circle cx="${s.x.toFixed(1)}" cy="${s.y.toFixed(1)}" r="5" fill="#F28C28" stroke="#fff" stroke-width="1.5"/>`
       +(t?`<text x="${(s.x+8).toFixed(1)}" y="${(s.y-8).toFixed(1)}" font-family="Consolas,monospace" font-size="13" font-weight="800" paint-order="stroke" stroke="#fff" stroke-width="3" fill="#B45309">${t}</text>`:''); });
@@ -7818,6 +7901,8 @@ function pr3dMarcasLimpar(){ PR3D_MK.forEach(m=>m.el.remove()); PR3D_MK=[]; }
 // ── Painel (popover do botão) ──────────────────────────────────────────────
 function pr3dRender(){
   const pop=$('pr3dPop'), bt=$('f3dBtnPr'); if(!pop) return;
+  document.body.classList.toggle('pr3dMirando', PR3D.on && pr3dFase2D()); document.body.classList.toggle('pr3dMirando3', PR3D.on && pr3dFase3D());
+  pr3dBarra();
   if(bt) bt.classList.toggle('on', PR3D.on);
   pop.classList.toggle('on', PR3D.on && PR3D.aberto); if(!PR3D.on || !PR3D.aberto){ auPopSoltar(pop); return; }
   // já aberto: só reposiciona (a altura muda a cada passo); 1ª vez: abre pela regra
