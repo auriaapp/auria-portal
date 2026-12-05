@@ -941,6 +941,8 @@ body.vz-dir-emp #sideRight #rvDMk{display:block!important}
 #mkProps .mkpAc button:hover{background:var(--bg)}
 #mkProps .mkpPad{display:block;width:100%;text-align:left;background:none;border:0;color:var(--mut);font:inherit;font-size:11px;padding:7px 10px;cursor:pointer}
 #mkProps .mkpPad:hover{color:var(--rvLar,#F28C28)}
+body.mkNosOn #pinsSvg,body.mkNosOn #pinsSvg *{pointer-events:none!important}
+.mkInp.ml{resize:none;overflow:hidden;line-height:1.25;white-space:pre;display:block}
 .mkInp{position:absolute;z-index:40;min-width:200px;padding:3px 8px;border:2px solid #F28C28;border-radius:5px;background:#fff;font-family:'Segoe UI',system-ui,sans-serif;font-weight:600;outline:none;box-shadow:0 6px 18px rgba(0,0,0,.3)}
 #modoHint{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.3;min-height:2.6em;align-self:center}
 #mkRegua .mkT{position:relative}
@@ -14484,28 +14486,31 @@ function mkDesfazerUlt(){
 }
 
 // ── Texto escrito no próprio lugar (criar e editar) ──────────────────────────
-function mkTextoNoLugar(x,y,fs,cor,ini,cb){
+function mkTextoNoLugar(x,y,fs,cor,ini,cb,multi){
   const st=$('stage'); if(!st){ cb(prompt('Texto:',ini||'')); return; }
-  const inp=document.createElement('input'); inp.type='text'; inp.value=ini||''; inp.className='mkInp'; inp.maxLength=300;
+  const inp=document.createElement(multi?'textarea':'input'); if(!multi) inp.type='text'; inp.value=ini||''; inp.className='mkInp'+(multi?' ml':''); inp.maxLength=300;
+  if(multi){ inp.placeholder='Enter quebra a linha · clique fora ou Ctrl+Enter conclui'; inp.rows=1; inp.spellcheck=true;
+    const cresce=()=>{ inp.rows=Math.max(1,inp.value.split('\n').length); inp.style.width=Math.max(220,Math.round(_mkTxtW(inp.value,Math.max(12,Math.round(fs)),600))+28)+'px'; }; inp.addEventListener('input',cresce); setTimeout(cresce,0); }
   inp.style.cssText=`left:${Math.round(x)}px;top:${Math.round(y)}px;font-size:${Math.max(12,Math.round(fs))}px;color:${cor||'#E74C3C'}`;
   ['mousedown','mouseup','click','dblclick','wheel','pointerdown','contextmenu'].forEach(t=>inp.addEventListener(t,e=>e.stopPropagation()));
   let fim=false; const ok=v=>{ if(fim) return; fim=true; inp.remove(); cb(v); };
-  inp.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Enter'){ e.preventDefault(); ok(inp.value); } else if(e.key==='Escape'){ e.preventDefault(); ok(null); } });
+  inp.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Enter' && (!multi || e.ctrlKey || e.metaKey)){ e.preventDefault(); ok(inp.value); } else if(e.key==='Escape'){ e.preventDefault(); ok(null); } });
   inp.addEventListener('blur',()=>ok(inp.value));
   x=Math.max(4,Math.min(st.clientWidth-210,x)); y=Math.max(4,Math.min(st.clientHeight-40,y)); inp.style.left=Math.round(x)+'px'; inp.style.top=Math.round(y)+'px';
   st.appendChild(inp); setTimeout(()=>{ inp.focus({preventScroll:true}); inp.select(); st.scrollTop=0; st.scrollLeft=0; },0);   // o foco não pode rolar a prancha
 }
 function mkEditarTexto(m){
   const d=m.dados||{}, T=MK_TAMS[d.tam||'M']||MK_TAMS.M; let x, y, fs;
-  if(m.tipo==='chamada' && d.b){ const A=pageToScreen(d.a.nx,d.a.ny), B=pageToScreen(d.b.nx,d.b.ny); fs=T.txt; const w=_mkTxtW(d.txt,fs)+12; x=B.x>=A.x?B.x:B.x-w; y=B.y-fs/2-6; }
+  if(m.tipo==='chamada' && d.b){ const A=pageToScreen(d.a.nx,d.a.ny), B=pageToScreen(d.b.nx,d.b.ny); fs=T.txt; const w=_mkTxtW(d.txt,fs,d.neg?800:600)+12; x=B.x>=A.x?B.x:B.x-w; y=B.y-fs/2-6; }
   else if(m.tipo==='carimbo'){ const A=pageToScreen(d.a.nx,d.a.ny); fs=T.car; x=A.x-60; y=A.y-fs; }
   else { const A=pageToScreen(d.a.nx,d.a.ny); fs=T.txt; x=A.x-4; y=A.y-fs-6; }
   const ant=d.txt||'';
   mkTextoNoLugar(x,y,fs,d.cor,ant,t=>{ if(t==null||t.trim()===ant) { mkRender(); return; }
     if(!t.trim()){ mkApagar(m.id); return; }
-    const v=m.tipo==='carimbo'?t.trim().toUpperCase().slice(0,40):t.trim().slice(0,300);
-    mkAtualizar(m, Object.assign({}, d, { txt:v })); });
+    const v=m.tipo==='carimbo'?t.trim().toUpperCase().slice(0,40):_mkTxtLimpo(t);
+    mkAtualizar(m, Object.assign({}, d, { txt:v })); }, m.tipo!=='carimbo');
 }
+function _mkTxtLimpo(t){ return String(t).replace(/\r/g,'').split('\n').map(l=>l.replace(/\s+$/,'')).join('\n').replace(/^\n+|\n+$/g,'').slice(0,300); }
 // ── Gabaritos em escala (2026-11-16, mockups/app_gabaritos_escala.html) ──────
 // Medidas em METROS; desenhadas com a calibragem da prancha (TRENA.m_por_pt): recalibrar ajusta.
 // Origem: porta = dobradiça (parede no eixo x, folha para cima); lavatório e vaso = meio do lado encostado na parede.
@@ -14528,7 +14533,13 @@ function mkGabGirar(){ if(MK_TOOL==='gabarito'){ const e=mkEst('gabarito'); mkPr
 function mkGabEspelhar(){ if(MK_TOOL==='gabarito'){ const e=mkEst('gabarito'); mkProp('gab',{dir:e.dir==='e'?'d':'e'}); return; }
   const os=mkSelObjs().filter(o=>o.tipo==='gabarito'); if(!os.length) return; const g=mkUndoAbre(); os.forEach(o=>mkAtualizar(o,Object.assign({},o.dados,{dir:(o.dados||{}).dir==='e'?'d':'e'}))); mkUndoFecha(g); mkRender(); }
 function mkGabLarg(){ const t=prompt('Largura da porta, em metros (ex.: 0,75):',''); if(!t) return; const v=parseFloat(String(t).replace(',','.')); if(!(v>.3&&v<3)) { rvAviso('Largura inválida.'); return; } mkProp('gab',{w:Math.round(v*100)/100}); }
-function _mkTxtW(t,fs){ return Math.max(fs, String(t||'').length*fs*0.56); }
+// Itens 178/179: largura MEDIDA com a mesma fonte do desenho (a estimativa por letra sobrava à direita); várias linhas = a maior.
+let _mkTxtCtx=null;
+function _mkTxtW(t,fs,peso){ const ls=String(t||'').split('\n');
+  try{ if(!_mkTxtCtx) _mkTxtCtx=document.createElement('canvas').getContext('2d'); _mkTxtCtx.font=`${peso||600} ${fs}px 'Segoe UI',system-ui,sans-serif`; return Math.max(fs*.6, ...ls.map(l=>_mkTxtCtx.measureText(l).width)); }
+  catch(_){ return Math.max(fs, ...ls.map(l=>l.length*fs*0.56)); } }
+function _mkLinhas(t){ return String(t||'').split('\n'); }
+function _mkTspans(t,x,lh){ return _mkLinhas(t).map((l,i)=>`<tspan x="${(+x).toFixed(1)}" dy="${i?lh.toFixed(1):0}">${esc(l)||'\u00a0'}</tspan>`).join(''); }
 let MK_ESC=1;   // escala dos tamanhos (texto, arco, traço) — o PDF usa maior, pois a prancha sai em alta resolução
 function mkSvg(m, prev){
   const d=m.dados||{}, T0=MK_TAMS[d.tam||'M']||MK_TAMS.M, T=MK_ESC===1?T0:Object.fromEntries(Object.entries(T0).map(([k,v])=>[k,v*MK_ESC]));
@@ -14548,19 +14559,19 @@ function mkSvg(m, prev){
   else if(m.tipo==='marcador' && (d.pts||[]).length>1){ const q=d.pts.map(P);
     g=`<path d="${linha(q)}" fill="none" stroke="${d.cor||'#F1C40F'}" stroke-width="${T.mar}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}"/>`;
     bb=[Math.min(...q.map(p=>p.x))-T.mar/2,Math.min(...q.map(p=>p.y))-T.mar/2,Math.max(...q.map(p=>p.x))+T.mar/2,Math.max(...q.map(p=>p.y))+T.mar/2]; }
-  else if(m.tipo==='chamada' && d.a){ const A=P(d.a), B=d.b?P(d.b):A, fs=T.txt, w=_mkTxtW(d.txt,fs)*(d.neg?1.08:1)+12, h=fs+10;
+  else if(m.tipo==='chamada' && d.a){ const A=P(d.a), B=d.b?P(d.b):A, fs=T.txt, lh=fs*1.25, nL=_mkLinhas(d.txt).length, w=_mkTxtW(d.txt,fs,d.neg?800:600)+12, h=fs+10+(nL-1)*lh;
     const bx=B.x>=A.x?B.x:B.x-w, by=B.y-h/2, E={x:B.x>=A.x?bx:bx+w, y:B.y};
     const pk=_mkPt(m), pn=_mkPonta(E,A,pk,sw,c), L=Math.hypot(A.x-E.x,A.y-E.y)||1, Ax=A.x-(A.x-E.x)/L*pn.enc, Ay=A.y-(A.y-E.y)/L*pn.enc;
     g=`<line x1="${F(E.x)}" y1="${F(E.y)}" x2="${F(Ax)}" y2="${F(Ay)}" stroke="${c}" stroke-width="${F(sw)}" stroke-linecap="round"${da}/>`+pn.s
-      +(d.b?`<rect x="${F(bx)}" y="${F(by)}" width="${F(w)}" height="${h}" rx="4" fill="#fff" fill-opacity=".94"${d.borda===false?'':` stroke="${c}" stroke-width="${F(Math.max(1.2,sw*.9))}"`}/><text x="${F(bx+6)}" y="${F(B.y+fs*0.35)}" font-size="${fs}" font-weight="${d.neg?800:600}" fill="${c}">${esc(d.txt||'')}</text>`:'');
+      +(d.b?`<rect x="${F(bx)}" y="${F(by)}" width="${F(w)}" height="${h}" rx="4" fill="#fff" fill-opacity=".94"${d.borda===false?'':` stroke="${c}" stroke-width="${F(Math.max(1.2,sw*.9))}"`}/><text x="${F(bx+6)}" y="${F(by+5+fs*0.85)}" font-size="${fs}" font-weight="${d.neg?800:600}" fill="${c}">${_mkTspans(d.txt,bx+6,lh)}</text>`:'');
     bb=[Math.min(A.x,bx)-4,Math.min(A.y,by)-4,Math.max(A.x,bx+w)+4,Math.max(A.y,by+h)+4]; }
   else if(m.tipo==='balao' && d.a){ const A=P(d.a), r=T.bal+3;
     g=`<circle cx="${F(A.x)}" cy="${F(A.y)}" r="${r}" fill="${c}" stroke="#fff" stroke-width="1.5"/><text x="${F(A.x)}" y="${F(A.y)}" text-anchor="middle" dominant-baseline="central" font-size="${T.bal+1}" font-weight="800" fill="#fff">${m.numero||'?'}</text>`;
     bb=[A.x-r-3,A.y-r-3,A.x+r+3,A.y+r+3]; }
-  else if(m.tipo==='texto' && d.a){ const A=P(d.a), fs=T.txt, w=_mkTxtW(d.txt,fs)*(d.neg?1.08:1), cx=(d.fundo||d.borda);
-    g=(cx?`<rect x="${F(A.x-5)}" y="${F(A.y-fs-2)}" width="${F(w+10)}" height="${F(fs+9)}" rx="3" fill="${d.fundo?'#fff':'none'}" fill-opacity=".94"${d.borda?` stroke="${c}" stroke-width="1.3"`:''}/>`:'')
-      +`<text x="${F(A.x)}" y="${F(A.y)}" font-size="${fs}" font-weight="${d.neg?800:600}" fill="${c}" stroke="#fff" stroke-width="${d.fundo?0:3}" paint-order="stroke" stroke-linejoin="round">${esc(d.txt||'')}</text>`;
-    bb=[A.x-6,A.y-fs-3,A.x+w+6,A.y+8]; }
+  else if(m.tipo==='texto' && d.a){ const A=P(d.a), fs=T.txt, lh=fs*1.25, ex=(_mkLinhas(d.txt).length-1)*lh, w=_mkTxtW(d.txt,fs,d.neg?800:600), cx=(d.fundo||d.borda);
+    g=(cx?`<rect x="${F(A.x-5)}" y="${F(A.y-fs-2)}" width="${F(w+10)}" height="${F(fs+9+ex)}" rx="3" fill="${d.fundo?'#fff':'none'}" fill-opacity=".94"${d.borda?` stroke="${c}" stroke-width="1.3"`:''}/>`:'')
+      +`<text x="${F(A.x)}" y="${F(A.y)}" font-size="${fs}" font-weight="${d.neg?800:600}" fill="${c}" stroke="#fff" stroke-width="${d.fundo?0:3}" paint-order="stroke" stroke-linejoin="round">${_mkTspans(d.txt,A.x,lh)}</text>`;
+    bb=[A.x-6,A.y-fs-3,A.x+w+6,A.y+8+ex]; }
   else if(MK_FORMAS.includes(m.tipo)){ const st=`stroke="${c}" stroke-width="${F(sw)}" stroke-linecap="round" stroke-linejoin="round"${da}`;
     const ps=((d.pts&&d.pts.length)?d.pts:[d.a,d.b].filter(Boolean)).map(P); if(prev&&m._cur&&m._aberta) ps.push(P(m._cur));
     if(ps.length>=2 || (['poligono','polilinha'].includes(m.tipo)&&ps.length)){
@@ -14578,7 +14589,7 @@ function mkSvg(m, prev){
         if(m.tipo==='retangulo') g=fl.defs+`<rect x="${F(Math.min(A.x,B.x))}" y="${F(Math.min(A.y,B.y))}" width="${F(Math.abs(B.x-A.x))}" height="${F(Math.abs(B.y-A.y))}" ${fl.a} ${st}/>`;
         else if(m.tipo==='elipse') g=fl.defs+`<ellipse cx="${F((A.x+B.x)/2)}" cy="${F((A.y+B.y)/2)}" rx="${F(Math.abs(B.x-A.x)/2)}" ry="${F(Math.abs(B.y-A.y)/2)}" ${fl.a} ${st}/>`; }
       const mg=sw*2.2+4; bb=[Math.min(...xs)-mg,Math.min(...ys)-mg,Math.max(...xs)+mg,Math.max(...ys)+mg]; } }
-  else if(m.tipo==='carimbo' && d.a){ const A=P(d.a), fs=T.car, txt=String(d.txt||''), w=_mkTxtW(txt,fs)*1.12+18, h=fs+12+(d.nd?fs*0.62+4:0);
+  else if(m.tipo==='carimbo' && d.a){ const A=P(d.a), fs=T.car, txt=String(d.txt||''), w=_mkTxtW(txt,fs,900)+txt.length+18, h=fs+12+(d.nd?fs*0.62+4:0);
     g=`<g transform="rotate(-4 ${F(A.x)} ${F(A.y)})"><rect x="${F(A.x-w/2)}" y="${F(A.y-h/2)}" width="${F(w)}" height="${F(h)}" rx="4" fill="#fff" fill-opacity=".55" stroke="${c}" stroke-width="2.4"/><rect x="${F(A.x-w/2+3)}" y="${F(A.y-h/2+3)}" width="${F(w-6)}" height="${F(h-6)}" rx="2.5" fill="none" stroke="${c}" stroke-width="1"/>`
       +`<text x="${F(A.x)}" y="${F(A.y-h/2+6+fs*0.82)}" text-anchor="middle" font-size="${fs}" font-weight="900" letter-spacing="1" fill="${c}">${esc(txt)}</text>`
       +(d.nd?`<text x="${F(A.x)}" y="${F(A.y+h/2-6)}" text-anchor="middle" font-size="${F(fs*0.58)}" font-weight="700" fill="${c}">${esc(d.nd)}</text>`:'')+'</g>';
@@ -14650,7 +14661,8 @@ function mkSvg(m, prev){
   if(!g) return '';
   if(op<1 && m.tipo!=='marcador') g=`<g opacity="${op}">${g}</g>`;
   const R=n=>n.toFixed(1);
-  const halo=(sel&&bb)?`<rect x="${R(bb[0])}" y="${R(bb[1])}" width="${R(bb[2]-bb[0])}" height="${R(bb[3]-bb[1])}" rx="4" fill="none" stroke="#F28C28" stroke-width="1.5" stroke-dasharray="5 3"/>`+[[bb[0],bb[1]],[bb[2],bb[1]],[bb[2],bb[3]],[bb[0],bb[3]]].map(([x,y])=>`<rect x="${R(x-3.5)}" y="${R(y-3.5)}" width="7" height="7" rx="1.5" fill="#fff" stroke="#F28C28" stroke-width="1.4"/>`).join(''):'';
+  const nos=(sel&&!prev&&MK_ON&&MK_TOOL==='sel'&&MK_SELS.size===1&&mkPodeAqui()&&mkSelecionavel(m))?_mkNosHtml(m,P,F):'';   // item 177
+  const halo=(sel&&bb)?`<rect x="${R(bb[0])}" y="${R(bb[1])}" width="${R(bb[2]-bb[0])}" height="${R(bb[3]-bb[1])}" rx="4" fill="none" stroke="#F28C28" stroke-width="1.5" stroke-dasharray="5 3"${nos?' opacity=".55"':''}/>`+(nos||[[bb[0],bb[1]],[bb[2],bb[1]],[bb[2],bb[3]],[bb[0],bb[3]]].map(([x,y])=>`<rect x="${R(x-3.5)}" y="${R(y-3.5)}" width="7" height="7" rx="1.5" fill="#fff" stroke="#F28C28" stroke-width="1.4"/>`).join('')):'';
   const pode=(!prev&&MK_ON&&MK_TOOL==='sel'&&mkSelecionavel(m));
   // área de clique: a caixa toda (fácil de pegar a nuvem pelo meio) quando a régua está em Selecionar
   const hit=(pode&&bb)?`<rect x="${R(bb[0])}" y="${R(bb[1])}" width="${R(bb[2]-bb[0])}" height="${R(bb[3]-bb[1])}" fill="transparent"/>`:'';
@@ -14821,9 +14833,10 @@ function mkFerr(k){ if(k==='desfazer'){ mkDesfazerUlt(); return; } _mkGhost=null
 function mkCor(c){ MK_COR=c; mkRegua(); }
 function mkTam(t){ MK_TAM=t; mkRegua(); }
 function mkHint(){ const h=$('modoHint'); if(!h) return;
-  const t={ sel:'Marcar: clique seleciona · arraste move · Shift+clique soma · com seleção: Virar apontamento / Anexar / Duplicar · Delete apaga · Esc sai', nuvem:_mkPoly?'Nuvem por pontos: clique os cantos · clique no 1º ponto, duplo clique ou Enter fecha · Esc cancela':'Nuvem: arraste um retângulo · ou clique ponto a ponto para contorno irregular',
+  const o1=MK_SELS.size===1&&mkSelObjs()[0], nos1=o1&&_mkNos(o1); document.body.classList.toggle('mkNosOn',!!(MK_ON&&MK_TOOL==='sel'&&nos1&&mkPodeAqui()));   // nós por cima das notas dos pins
+  const t={ sel:nos1?'Nós: arraste o quadrado para mover · arraste o círculo do meio para criar um nó'+(nos1.k==='aberto'||nos1.k==='fechado'?' · duplo clique no nó apaga':'')+' · arraste a linha move tudo · Delete apaga · Esc sai':'Marcar: clique seleciona · arraste move · Shift+clique soma · com seleção: Virar apontamento / Anexar / Duplicar · Delete apaga · Esc sai', nuvem:_mkPoly?'Nuvem por pontos: clique os cantos · clique no 1º ponto, duplo clique ou Enter fecha · Esc cancela':'Nuvem: arraste um retângulo · ou clique ponto a ponto para contorno irregular',
     chamada:_mkCh?'Chamada: clique onde fica o texto':'Chamada: clique no ponto a indicar', balao:ronConv()?'Reunião: clique no ponto para propor um item da ata':(typeof REU!=='undefined'&&REU&&reuPode()&&(reuAtual()||{}).estado!=='encerrada')?(REU_BALAO_ITEM?'Reunião: clique para pôr outro balão do item escolhido':'Reunião: clique para criar o item '+reuProxNum()+' da ata (o texto você escreve na aba Ata)'):'Balão: clique para numerar ('+mkProxNum()+') · em cima de uma nuvem ou chamada, fica preso a ela',
-    marcador:'Marcador: arraste por cima do desenho · Shift deixa reto', texto:'Texto: clique onde escrever', carimbo:'Carimbo: clique onde carimbar e escolha',
+    marcador:'Marcador: arraste por cima do desenho · Shift deixa reto', texto:'Texto: clique onde escrever · Enter quebra a linha · clique fora ou Ctrl+Enter conclui', carimbo:'Carimbo: clique onde carimbar e escolha',
     gabarito:'Gabarito: clique para pôr a peça em tamanho real · R gira · X espelha', seta:'Seta: arraste do começo até a ponta', linha:'Linha: arraste', polilinha:_mkPoly?'Polilinha: clique os pontos · duplo clique ou Enter termina · Esc cancela':'Polilinha: clique ponto a ponto', retangulo:'Retângulo: arraste', elipse:'Elipse: arraste', livre:'Livre: desenhe arrastando',
     poligono:_mkPoly?'Polígono: clique os cantos · 1º ponto, duplo clique ou Enter fecha · Esc cancela':'Polígono: clique ponto a ponto',
     medir:(!TRENA.m_por_pt&&!MK_MED_SEMESC.includes(MK_MED))?'Medir: calibre a escala primeiro no Medidas (Calibrar)':({ cota:'Cota: arraste de um ponto ao outro', hv:'Cota horizontal/vertical: arraste de um ponto ao outro · o painel troca a direção',
@@ -14859,6 +14872,27 @@ function mkPolyFim(){
 }
 // Balão preso: nuvem/chamada visível cuja caixa contém o clique (a de cima primeiro).
 function mkGeo(m){ const d=m.dados||{}; return [d.a,d.b].concat(d.pts||[]).filter(Boolean); }
+// Item 177: nós editáveis. ab = 2 pontas; aberto/fechado = lista de pontos (dá para criar e apagar nó); fixo = só mover.
+const MK_NOS={ linha:'ab', seta:'ab', cota:'ab', corte:'ab', eixo:'ab', polilinha:'aberto', cadeia:'aberto', poligono:'fechado', area:'fechado', nuvem:'fechado', angulo:'fixo', contagem:'fixo' };
+let _mkNo=null, _mkNoUlt=null;
+function _mkNoApagar(m,ix,n){ const min=n.k==='fechado'?3:2; if(n.ps.length<=min){ rvAviso('Este desenho precisa de pelo menos '+min+' nós.'); return; }
+  const d0=JSON.parse(JSON.stringify(m.dados)), aA=m._ad!=null&&APT_EDIT?JSON.stringify(APT_EDIT.drawings_json||[]):null; m.dados=JSON.parse(JSON.stringify(m.dados)); m.dados.pts.splice(ix,1); _mkRecalc(m);
+  _mkNoGravar(m, m.dados, d0, aA); }
+function _mkNos(m){ const d=(m&&m.dados)||{}, k=m&&MK_NOS[m.tipo]; if(!k) return null; if(k==='ab') return (d.a&&d.b)?{k,ps:[d.a,d.b]}:null; return (d.pts&&d.pts.length)?{k,ps:d.pts}:null; }
+function _mkNosHtml(m,P,F){ const n=_mkNos(m); if(!n) return ''; const q=n.ps.map(P); let h='';
+  if(n.k==='aberto'||n.k==='fechado'){ const lim=n.k==='fechado'?q.length:q.length-1;
+    for(let i=0;i<lim;i++){ const a=q[i], b=q[(i+1)%q.length]; if(Math.hypot(b.x-a.x,b.y-a.y)<28) continue;
+      h+=`<circle data-vm="${i}" cx="${F((a.x+b.x)/2)}" cy="${F((a.y+b.y)/2)}" r="4.5" fill="#fff" stroke="#F28C28" stroke-width="1.4" style="cursor:copy"><title>Arraste para criar um nó aqui</title></circle>`; } }
+  const apaga=n.k==='aberto'||n.k==='fechado';
+  return h+q.map((p,i)=>`<rect data-vx="${i}" x="${F(p.x-5)}" y="${F(p.y-5)}" width="10" height="10" rx="2" fill="#F28C28" stroke="#fff" stroke-width="1.5" style="cursor:move"><title>Arraste para mover o nó${apaga?' · duplo clique apaga':''}</title></rect>`).join(''); }
+function _mkRecalc(m){ const d=m.dados, mpp=(typeof TRENA!=='undefined'&&TRENA.m_por_pt)||d.mpp;
+  if(m.tipo==='area'&&d.pts&&d.pts.length>=3) d.m2=_polyAreaM2(d.pts);
+  if(m.tipo==='cadeia'&&d.pts){ d.m=d.pts.slice(1).map((p,i)=>mpp?_ptLen(d.pts[i],p)*mpp:null); d.metros=d.m.reduce((x,v)=>x+(v||0),0); }
+  if(m.tipo==='angulo'&&d.pts) d.graus=_mkGraus(d.pts);
+  if(m.tipo==='cota'&&d.a&&d.b) d.metros=_mkCotaMetros(d); }
+function _mkNoGravar(m, dados, antes, aptAntes){
+  if(m._ad!=null){ if(!APT_EDIT) return; mkUndoPush({k:'apt',antes:aptAntes||JSON.stringify(APT_EDIT.drawings_json||[]),apt:APT_EDIT}); m.dados=dados; APT_EDIT.drawings_json[m._ad]=mkParaDesenho(m); mkRender(); return; }
+  mkAtualizar(m, dados, antes); }
 function mkAlvoEm(q){
   const cand=MARCS.filter(m=>['nuvem','chamada'].includes(m.tipo) && mkVisivel(m)).reverse();
   return cand.find(m=>{ const ps=mkGeo(m); if(!ps.length) return false; const mg=0.006;
@@ -14873,6 +14907,14 @@ function mkInstalar(){
     if(e.target.closest('#mkRegua,#cotaPanel,#iaPanel,#mkFly')) return;
     const g=e.target.closest && e.target.closest('.mkG[data-mk]');
     if(MK_TOOL==='sel'){
+      const nv=e.target.closest&&e.target.closest('[data-vx],[data-vm]');
+      if(nv && g && g.dataset.mk && mkPodeAqui()){ const m=mkObj(g.dataset.mk), n=m&&_mkNos(m);
+        if(n && !nv.hasAttribute('data-vm') && (n.k==='aberto'||n.k==='fechado')){ const ix=+nv.dataset.vx, t=Date.now(), u=_mkNoUlt;
+          if(u && u.id===m.id && u.i===ix && t-u.t<420){ _mkNoUlt=null; e.stopImmediatePropagation(); e.preventDefault(); _mkNoApagar(m,ix,n); return; }
+          _mkNoUlt={ id:m.id, i:ix, t }; }
+        if(n){ const mid=nv.hasAttribute('data-vm'); _mkNo={ m, k:n.k, mid, i:mid?+nv.dataset.vm+1:+nv.dataset.vx, d0:JSON.parse(JSON.stringify(m.dados||{})), x0:e.clientX, y0:e.clientY, moveu:false,
+            aptAntes:m._ad!=null&&APT_EDIT?JSON.stringify(APT_EDIT.drawings_json||[]):null };
+          e.stopImmediatePropagation(); e.preventDefault(); return; } }
       if(g && g.dataset.mk){ const id=g.dataset.mk;
         if(e.shiftKey) mkSel(id,true); else if(!MK_SELS.has(id)) mkSel(id);
         // arrastar move a seleção (só o dono; a chamada move só o texto, a linha fica presa ao ponto)
@@ -14927,15 +14969,20 @@ function mkInstalar(){
       if(alvo){ dd.preso=alvo.id; dd.a=mkCanto(alvo); }   // preso a uma nuvem/chamada: vai para o canto dela
       mkGravar(mkNova('balao',dd,{numero:n})); mkHint(); }
     else if(MK_TOOL==='texto'){ const es=mkEst('texto'), p=pageToScreen(q.nx,q.ny), fs=(MK_TAMS[es.tam||'M']||MK_TAMS.M).txt;
-      mkTextoNoLugar(p.x-4, p.y-fs-6, fs, es.cor, '', t=>{ if(t&&t.trim()) mkGravar(mkNova('texto',Object.assign({a:q,txt:t.trim().slice(0,300)},es))); else mkRender(); }); }
+      mkTextoNoLugar(p.x-4, p.y-fs-6, fs, es.cor, '', t=>{ if(t&&t.trim()) mkGravar(mkNova('texto',Object.assign({a:q,txt:_mkTxtLimpo(t)},es))); else mkRender(); }, true); }
     else if(MK_TOOL==='chamada'){
       if(!_mkCh){ _mkCh={a:q,cur:q}; mkHint(); }
       else { const a=_mkCh.a; _mkCh=null; mkHint(); const es=mkEst('chamada'), p=pageToScreen(q.nx,q.ny), fs=(MK_TAMS[es.tam||'M']||MK_TAMS.M).txt;
-        mkTextoNoLugar(p.x, p.y-fs/2-6, fs, es.cor, '', t=>{ if(t&&t.trim()) mkGravar(mkNova('chamada',Object.assign({a,b:q,txt:t.trim().slice(0,300)},es))); else mkRender(); }); }
+        mkTextoNoLugar(p.x, p.y-fs/2-6, fs, es.cor, '', t=>{ if(t&&t.trim()) mkGravar(mkNova('chamada',Object.assign({a,b:q,txt:_mkTxtLimpo(t)},es))); else mkRender(); }, true); }
     }
     mkRender();
   }, true);
   window.addEventListener('mousemove', e=>{
+    if(_mkNo){ const N=_mkNo; e.stopImmediatePropagation(); if(!N.moveu && Math.hypot(e.clientX-N.x0,e.clientY-N.y0)<3) return; N.moveu=true;
+      const p=mkPt(e), q={nx:p.nx,ny:p.ny}, d=JSON.parse(JSON.stringify(N.d0));
+      if(N.k==='ab'){ if(N.i===0) d.a=q; else d.b=q; } else if(N.mid) d.pts.splice(N.i,0,q); else d.pts[N.i]=q;
+      N.m.dados=d; _mkRecalc(N.m); if(N.m._ad!=null && APT_EDIT) APT_EDIT.drawings_json[N.m._ad]=mkParaDesenho(N.m);
+      try{ renderDrawings(); }catch(_){} return; }
     if(_mkMove){ const p=mkPt(e), dx=p.nx-_mkMove.p0.nx, dy=p.ny-_mkMove.p0.ny; if(Math.hypot(dx,dy)>0.001) _mkMove.moveu=true;
       if(_mkMove.moveu){ const mv=q=>q&&({nx:q.nx+dx,ny:q.ny+dy});
         _mkMove.itens.forEach(({o:m,d0:o})=>{ const d=JSON.parse(JSON.stringify(o));
@@ -14951,6 +14998,8 @@ function mkInstalar(){
       const p=den?mkPt(e):null; _mkGhost=p?{nx:p.nx,ny:p.ny}:null; try{ renderDrawings(); }catch(_){} }
   }, true);
   window.addEventListener('mouseup', e=>{
+    if(_mkNo){ const N=_mkNo; _mkNo=null; e.stopImmediatePropagation();
+      if(N.moveu){ _mkNoUlt=null; _mkNoGravar(N.m, N.m.dados, N.d0, N.aptAntes); } else N.m.dados=N.d0; return; }
     if(_mkMove){ const mv=_mkMove; _mkMove=null; e.stopImmediatePropagation();
       if(mv.moveu){ const grp=mkUndoAbre(); if(mv.aptAntes!=null) mkUndoPush({k:'apt',antes:mv.aptAntes,apt:APT_EDIT});
         mv.itens.forEach(({o,d0})=>{ if(o._ad==null) mkAtualizar(o, o.dados, d0); }); mkUndoFecha(grp); }
@@ -15086,10 +15135,10 @@ window.addEventListener('load',()=>{
 // apontamento não chegou a ninguém (sem e-mail, sem leitura, sem conversa).
 let MK_FILA=[], MK_SALVANDO=false;
 function mkSel(id, somar){
-  if(!id){ MK_SELS.clear(); MK_SEL=null; return; }
+  if(!id){ MK_SELS.clear(); MK_SEL=null; try{ mkHint(); }catch(_){} return; }
   if(somar){ if(MK_SELS.has(id)) MK_SELS.delete(id); else MK_SELS.add(id); }
   else MK_SELS=new Set([id]);
-  MK_SEL=MK_SELS.size?[...MK_SELS].pop():null;
+  MK_SEL=MK_SELS.size?[...MK_SELS].pop():null; try{ mkHint(); }catch(_){}
 }
 function mkConvertiveis(){ return ronConv()?[]:MARCS.filter(m=>MK_SELS.has(m.id) && !['balao','rastro'].includes(m.tipo)); }
 function _mkCentro(m){ const ps=mkGeo(m); return { nx:ps.reduce((s,p)=>s+p.nx,0)/ps.length, ny:ps.reduce((s,p)=>s+p.ny,0)/ps.length }; }
