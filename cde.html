@@ -2516,6 +2516,10 @@ function arquivoIfcDe(d){
 // de projeto. Serve para saber o que é "etapa anterior" e poder escondê-la.
 // Ordem das fases (2026-11-08, usuário): EP > PL > AP (AP1, AP2…) > PE > EX > AB. PL vem ANTES do AP.
 const ETAPA_ORDEM_PAD=['LV','EV','EP','PL','AP','AP1','AP2','AP3','PB','PE','EX','PX','DE','CO','AB','LB','MA'];
+// Avisos do 3D quando a placa de vídeo não ajuda (2026-12-05: notebook com Intel caiu 4x
+// e o Chrome desligou o WebGL; o federado só dizia "Error creating WebGL context").
+const MSG_SEM_WEBGL='o 3D está desligado neste navegador. Feche o Chrome por completo e abra de novo. Se continuar, ligue "Usar aceleração gráfica" nas configurações do Chrome; em notebook com duas placas de vídeo, escolha "Alto desempenho" para o Chrome em Windows → Tela → Elementos gráficos.';
+const MSG_3D_PERDIDO='A placa de vídeo interrompeu o 3D. Feche esta janela e abra o modelo de novo. Se repetir, feche o Chrome por completo; em notebook com duas placas de vídeo, escolha "Alto desempenho" para o Chrome em Windows → Tela → Elementos gráficos.';
 function etapaOrdem(v){
   const c=faseCampo(); const V=String(v||'').toUpperCase(); if(!V) return -1;
   if(c&&Array.isArray(c.dominio)&&c.dominio.length){
@@ -4453,7 +4457,7 @@ class CdeWin {
       if(!box || !box.offsetWidth || !box.offsetHeight) return;
       const R=box.getBoundingClientRect(), W=320, k=W/R.width, H=Math.max(60, Math.round(R.height*k));
       const B=this.B3;
-      if(fmt==='bim' && B && B.vivo){ if(B.ao && B.composer) B.composer.render(); else B.renderer.render(B.scene, B.camera); }
+      if(fmt==='bim' && B && B.vivo && !B.perdido){ if(B.ao && B.composer) B.composer.render(); else B.renderer.render(B.scene, B.camera); }
       if(fmt==='dxf' && this.DXFV && this.DXFV.Render){ try{ this.DXFV.Render(); }catch(_){} }
       const c=document.createElement('canvas'); c.width=W; c.height=H;
       const g=c.getContext('2d');
@@ -4626,8 +4630,23 @@ class CdeWin {
       if(abortado()) return;
 
       this.bimMsg('Montando a cena…');
-      const renderer = new THREE.WebGLRenderer({ antialias:true });
+      // Sem 3D no navegador (aceleração gráfica desligada, ou o Chrome a desligou
+      // depois de a placa de vídeo cair várias vezes): aviso em português no lugar
+      // do "Error creating WebGL context" do three.
+      let renderer;
+      try{ renderer = new THREE.WebGLRenderer({ antialias:true }); }
+      catch(_){ throw new Error(MSG_SEM_WEBGL); }
       renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
+      // A placa de vídeo pode perder o 3D no meio do uso. Depois disso a geometria
+      // já não está na GPU e redesenhar só gera erro a cada quadro, o que em alguns
+      // drivers derruba a placa de novo. O laço para e a janela avisa.
+      renderer.domElement.addEventListener('webglcontextlost', ()=>{
+        // Só a perda de verdade: fechar/trocar o modelo também perde o contexto
+        // (forceContextLoss no bimDispose), e aí this.B3 já é null ou é outro.
+        const B=this.B3; if(!B || !B.vivo || B.renderer!==renderer || B.perdido) return;
+        B.perdido=true;
+        this.bimMsg(MSG_3D_PERDIDO);
+      });
       // Sem mapeamento de tons, luz forte satura e o modelo "lava": tudo vira
       // branco chapado e as formas somem. ACES comprime as altas luzes e
       // devolve o relevo das peças.
@@ -4879,7 +4898,7 @@ class CdeWin {
 
       let tAnt = performance.now();
       const loop = ()=>{
-        const B=this.B3; if(!B||!B.vivo) return;
+        const B=this.B3; if(!B||!B.vivo||B.perdido) return;
         B.raf = requestAnimationFrame(loop);
         const agora=performance.now();
         // Limita o passo a 100ms: voltar de uma aba em segundo plano daria um

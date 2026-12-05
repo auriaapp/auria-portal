@@ -58,6 +58,7 @@ function libsLinha(){
 }
 
 const LARANJA = 0xE8960A;
+export const MSG_SEM_WEBGL='o 3D está desligado neste navegador. Feche o Chrome por completo e abra de novo. Se continuar, ligue "Usar aceleração gráfica" nas configurações do Chrome; em notebook com duas placas de vídeo, escolha "Alto desempenho" para o Chrome em Windows → Tela → Elementos gráficos.';
 const SELECAO = 0x22D3EE;   // ciano — peça clicada DENTRO de um isolamento
 // Cor da HACHURA de corte. Deve ser DENSA e ESCURA — a hachura tem função de
 // leitura de projeto: mostra o "cheio" da peça atravessada pelo plano, então
@@ -76,7 +77,11 @@ export async function criar(cont, opts={}){
     c.style.cssText='position:absolute;inset:0;width:100%;height:100%;outline:none';
     cont.appendChild(c); return c; })();
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias:true });
+  // Sem 3D no navegador (aceleração gráfica desligada, ou o Chrome a desligou depois
+  // de a placa de vídeo cair várias vezes): aviso em português, não o erro cru do three.
+  let renderer;
+  try{ renderer = new THREE.WebGLRenderer({ canvas, antialias:true }); }
+  catch(_){ throw new Error(MSG_SEM_WEBGL); }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
   // Sem mapeamento de tons a luz forte satura e o modelo "lava" — tudo branco
   // chapado, formas sumindo.
@@ -126,6 +131,17 @@ export async function criar(cont, opts={}){
     on: opts.on || {},          // { selecionar, medir, dica, pinos, nivel, modo, podeTeclado }
     _job:0
   };
+
+  // A placa de vídeo pode perder o 3D no meio do uso (2026-12-05: Intel caiu 4x com a
+  // prancha no 3D e o Chrome desligou o WebGL). O Fragments solta a geometria da memória
+  // depois de mandar à GPU, então ao voltar o contexto o three não tem o que reenviar e
+  // cada quadro dava erro ("reading 'byteLength'") — em alguns drivers isso derruba a placa
+  // de novo. O laço para e o App avisa (on.perdido).
+  canvas.addEventListener('webglcontextlost', ()=>{
+    if(!V.vivo || V.perdido) return;   // descartar() perde o contexto de propósito: não é falha
+    V.perdido=true;
+    try{ V.on.perdido && V.on.perdido(V); }catch(_){}
+  });
 
   ligarEntrada(V);
   // Streaming/culling do Fragments SEGUE a câmera. Sem isto, ao orbitar/zoom com
@@ -723,6 +739,7 @@ function laco(V){
   let tAnt=performance.now();
   const passo=()=>{
     if(!V.vivo) return;
+    if(V.perdido){ V.raf=null; return; }   // contexto perdido: parar (ver webglcontextlost)
     V.raf=requestAnimationFrame(passo);
     if(V.pausado){ tAnt=performance.now(); return; }   // 3D guardado fora da tela (troca de análise): não desenha
     const agora=performance.now();

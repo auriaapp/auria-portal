@@ -6566,7 +6566,7 @@ function bim3d(){
   // até Ctrl+F5 nem sempre pega uma versão nova. Bumpar o `?v=` a cada
   // deploy do bim3d.js força o download. O valor bate com o comentário
   // "bim3d version" no topo do arquivo — trocar os dois juntos.
-  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-11-30a').catch(e=>{ _bim3dMod=null; throw e; });
+  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-12-05a').catch(e=>{ _bim3dMod=null; throw e; });
   return _bim3dMod;
 }
 let B3=null;   // módulo já resolvido, para as chamadas síncronas dos botões
@@ -6693,6 +6693,11 @@ async function f3dCarregar(modelos, canvas, onMsg){
       medidas:    (v)=> f3dRenderCotas(),
       corte:      ()=> pr3dCorteMudou(),
       nivel:      (i, ns)=> f3dAndarMostraNivel(i, ns),
+      // A placa de vídeo perdeu o 3D (item 189): a cena não volta sozinha (a geometria
+      // já saiu da memória). Descarta já — inclusive para a troca de análise não guardar
+      // um visor morto — e diz o que fazer; "Abrir no 3D" reaparece.
+      perdido:    (v)=>{ if(F3D!==v) return; f3dDescartar();
+        const m=$('bimMsg'); if(m){ m.textContent='A placa de vídeo interrompeu o 3D. Clique em "Abrir no 3D" para abrir de novo. Se repetir, feche o Chrome por completo; em notebook com duas placas de vídeo, escolha "Alto desempenho" para o Chrome em Windows → Tela → Elementos gráficos.'; m.style.display='flex'; } },
       // O módulo também desliga o modo caminhar por conta própria (Esc), e
       // sem este aviso o botão continuaria aceso.
       modo:       (qual, lig)=>{ if(!lig && F3D_FERR===qual) F3D_FERR=''; f3dToolSync(); },
@@ -6898,7 +6903,7 @@ function f3dNovoApontamento(pt, m, grupo){
 // conteúdo — é o mesmo motivo do print do 2D ser tirado logo após desenhar.
 function f3dPrint(pt, a){
   try{
-    if(!F3D || !F3D.vivo) return null;
+    if(!F3D || !F3D.vivo || F3D.perdido) return null;
     // Renderiza pelo MESMO caminho do loop: se a sombra (SAO) está ligada, usa o
     //  composer. Chamar renderer.render() direto com o composer ativo corrompia o
     //  estado do WebGL ("location is not from the associated program") e travava a
@@ -6969,7 +6974,7 @@ async function f3dModo(lig, preSel, manter){
   $('bimPane').classList.toggle('on', F3D_MODO || BIM_ON);
   if(!F3D_MODO){
     document.body.classList.remove('split','split-3dleft');   // saiu do 3D → sem split
-    if(manter && F3D && B3 && B3.guardarUm){
+    if(manter && F3D && !F3D.perdido && B3 && B3.guardarUm){
       for(const x of [...(F3D.modelos||[])]){ try{ await B3.guardarUm(F3D, x.arquivoId||x.id||x.nome); }catch(_){} }
       F3D.pausado=true;
     } else f3dDescartar();
@@ -7657,6 +7662,16 @@ async function pr3dDetRender(sig){
   if(u1-u0<4 || v1-v0<4) return;
   let k=v.pxPt; const MAXL=4096; if(Math.max(u1-u0,v1-v0)*k>MAXL) k=MAXL/Math.max(u1-u0,v1-v0);
   if(k<=F.k*1.1) return;   // não ficaria mais nítido que a folha inteira
+  // Item 189: cada detalhe novo é uma textura de até 4096² mandada à placa de vídeo — refazer a
+  // cada parada da câmera pesava em placa integrada (Intel caiu 4x com a prancha no 3D). Se o
+  // detalhe atual ainda cobre o que aparece, com a mesma nitidez (±10%, até 60% mais fino ao
+  // afastar), fica o que está.
+  const D=PR3D_DET.R;
+  if(D && PR3D_DET.k){
+    const vis=[Math.max(v.R[0],F.R[0]), Math.max(v.R[1],F.R[1]), Math.min(v.R[2],F.R[2]), Math.min(v.R[3],F.R[3])];
+    const cobre=vis[0]>=D[0]-1 && vis[1]>=D[1]-1 && vis[2]<=D[2]+1 && vis[3]<=D[3]+1;
+    if(cobre && PR3D_DET.k>=k*0.9 && PR3D_DET.k<=k*1.6){ pr3dDetBase(); return; }
+  }
   const c=document.createElement('canvas'); c.width=Math.max(2,Math.round((u1-u0)*k)); c.height=Math.max(2,Math.round((v1-v0)*k));
   PR3D_DET.ocup=true;
   try{
@@ -16386,7 +16401,7 @@ async function rqAplicar(e){
 // Miniatura do cartão: 2D = prancha + marcações da tela; 3D = o que o canvas 3D mostra.
 async function rqMini(){
   try{
-    if(F3D_MODO && F3D && F3D.renderer){ const cv=F3D.renderer.domElement; F3D.renderer.render(F3D.scene,F3D.camera);
+    if(F3D_MODO && F3D && F3D.renderer && !F3D.perdido){ const cv=F3D.renderer.domElement; F3D.renderer.render(F3D.scene,F3D.camera);
       const o=document.createElement('canvas'), ow=Math.min(900,cv.width||900), oh=Math.round(ow*cv.height/cv.width)||500; o.width=ow; o.height=oh; const c=o.getContext('2d'); c.fillStyle='#1b2740'; c.fillRect(0,0,o.width,o.height);
       const k=Math.max(o.width/cv.width,o.height/cv.height); c.drawImage(cv,(o.width-cv.width*k)/2,(o.height-cv.height*k)/2,cv.width*k,cv.height*k); return _rqEnc(o); }
     const st=$('stage'), cv=$('pdfCanvas'); if(!st||!cv||!V.page) return null; const W=st.clientWidth, H=st.clientHeight;
