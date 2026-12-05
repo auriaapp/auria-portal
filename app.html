@@ -3019,11 +3019,12 @@ function _anColetar(){
 }
 // Itens 209/210: prancha sobreposta ao modelo faz parte da análise (modo, aparência, opacidade, altura, andar).
 function pr3dVistaColetar(){ try{ if(!PR3D.on || (!PR3D.pid && !TORRE.on)) return null; return { pid:PR3D.pid, modo:PR3D.modo, ap:PR3D.ap, opac:PR3D.opac, alt:PR3D.alt, andar:PR3D.andar||0, vis:PR3D.vis!==false,
-  torre:TORRE.on?{ disc:TORRE.disc, cod:TORRE.sel||null, k:TORRE.sel?(TORRE.esc[TORRE.sel]||0):0 }:undefined }; }catch(_){ return null; } }
-function pr3dSig(v){ return v ? [v.pid,v.modo,v.ap,v.alt,v.torre?v.torre.disc+'/'+(v.torre.cod||''):''].join(':') : ''; }
+  torre:TORRE.on?{ disc:TORRE.disc, et:TORRE.et||null, cod:TORRE.sel||null, k:TORRE.sel?(TORRE.esc[TORRE.sel]||0):0 }:undefined }; }catch(_){ return null; } }
+function pr3dSig(v){ return v ? [v.pid,v.modo,v.ap,v.alt,v.torre?v.torre.disc+'/'+(v.torre.et||'')+'/'+(v.torre.cod||''):''].join(':') : ''; }
 async function pr3dVistaRestaurar(v){
   if(v && v.torre && F3D && B3){   // item 212: torre da disciplina + pavimento aberto
     Object.assign(PR3D, { modo:v.modo||'corte', ap:v.ap||'linhas', opac:v.opac!=null?+v.opac:0.85, alt:v.alt!=null?+v.alt:1.2 });
+    if(v.torre.et) TORRE.etEsc[v.torre.disc]=v.torre.et;   // item 218
     await pr3dTorreToggle(v.torre.disc); PR3D.aberto=false;
     if(v.torre.cod) await pr3dTorreAbrir(v.torre.cod, v.torre.k||0);
     pr3dRender(); return; }
@@ -8100,7 +8101,7 @@ function pr3dRender(){
 // atual, mesma leitura do 152) casadas com os pavimentos → um ícone de corte na cota de cada
 // pavimento. Clique: baixa a prancha do CDE direto para o 3D (sem virar camada do 2D), corta no
 // andar e deita a folha (fluxo do 156). ‹ › e ↑ ↓ trocam de pavimento. Só ver no celular.
-let TORRE={ on:false, disc:'', et:'', lista:[], por:new Map(), cota:new Map(), sel:null, esc:{}, raf:0, carregando:false, msg:'', srcDoc:null };
+let TORRE={ on:false, disc:'', et:'', ets:[], etEsc:{}, lista:[], por:new Map(), cota:new Map(), sel:null, esc:{}, raf:0, carregando:false, msg:'', srcDoc:null };
 function pr3dTorreLimpar(){
   if(TORRE.raf){ cancelAnimationFrame(TORRE.raf); TORRE.raf=0; }
   const e=$('pr3dTorreIc'); if(e) e.remove();
@@ -8124,7 +8125,9 @@ async function pr3dTorreToggle(disc){
   finally{ TORRE.carregando=false; pr3dRender(); pr3dTorreIcones(); }
 }
 async function pr3dTorreCarregar(){
-  const D=await icCarregar(true), disc=TORRE.disc, emp=EMP.id; TORRE.et=icEtDef(D,disc);
+  const D=await icCarregar(true), disc=TORRE.disc, emp=EMP.id;
+  // item 218: etapa das pranchas escolhida pelo usuário (o modelo pode ser de outra); sem escolha, a mais recente
+  TORRE.ets=icEtapas(D,disc); const ee=TORRE.etEsc[disc]; TORRE.et=(ee && TORRE.ets.includes(ee)) ? ee : icEtDef(D,disc);
   const pavs=(CDE_PAVS||[]).filter(p=>p.tipo!=='vista'), simples=pavs.filter(p=>p.tipo!=='grupo');
   const porCod=new Map(pavs.map(p=>[String(p.codigo||'').toUpperCase(),p]));
   const por=new Map();   // código do pavimento simples → [{ doc, pid, pav (o do documento: simples ou grupo), tip }]
@@ -8144,6 +8147,12 @@ async function pr3dTorreCarregar(){
   const rk=D.rank||new Map();
   TORRE.lista=simples.slice().sort((a,b)=>(rk.get(String(a.codigo||'').toUpperCase())??-1)-(rk.get(String(b.codigo||'').toUpperCase())??-1)).reverse();   // de cima para baixo
   TORRE.por=por; TORRE.cota=await pr3dTorreCotas(simples);
+}
+// Item 218: troca a etapa das pranchas; o andar aberto continua aberto se a outra etapa tiver prancha nele.
+async function pr3dTorreEtapa(et){
+  if(!TORRE.on) return; const c=TORRE.sel; TORRE.etEsc[TORRE.disc]=et;
+  await pr3dTorreToggle(TORRE.disc);
+  if(c && TORRE.por.has(c)) await pr3dTorreAbrir(c);
 }
 // Topo da laje de cada pavimento simples (Y do projeto), numa passada (mesma regra do pr3dAndares).
 async function pr3dTorreCotas(alvo){
@@ -8251,7 +8260,9 @@ document.addEventListener('keydown',e=>{
 function pr3dTorreHtml(){
   if(!TORRE.on) return '';
   const ds=pr3dTorreDiscs(), nome=c=>(typeof COD_DISC!=='undefined'&&COD_DISC[c])||'';
-  let h='<div class="lin"><span>Torre</span>'+(ds.length>1?'<select class="pr3dSel" onchange="pr3dTorreToggle(this.value)">'+ds.map(d=>'<option'+(d===TORRE.disc?' selected':'')+'>'+esc(d)+'</option>').join('')+'</select>':'<b>'+esc(TORRE.disc)+'</b>')+(TORRE.et?' <span class="pr3dCh" title="Etapa atual da disciplina">'+esc(TORRE.et)+'</span>':'')+'</div>';
+  let h='<div class="lin"><span>Torre</span>'+(ds.length>1?'<select class="pr3dSel" onchange="pr3dTorreToggle(this.value)">'+ds.map(d=>'<option'+(d===TORRE.disc?' selected':'')+'>'+esc(d)+'</option>').join('')+'</select>':'<b>'+esc(TORRE.disc)+'</b>')+((TORRE.ets||[]).length>1 && !TORRE.carregando
+      ? ' <select class="pr3dSel" style="width:auto;flex:none" title="Etapa das pranchas (o modelo pode ser de outra etapa)" onchange="pr3dTorreEtapa(this.value)">'+TORRE.ets.map(e=>'<option'+(e===TORRE.et?' selected':'')+'>'+esc(e)+'</option>').join('')+'</select>'
+      : (TORRE.et?' <span class="pr3dCh" title="Etapa das pranchas (a mais recente da disciplina)">'+esc(TORRE.et)+'</span>':''))+'</div>';
   if(TORRE.carregando||TORRE.msg) return h+'<div class="nota" style="margin:0 0 8px">'+esc(TORRE.msg)+'</div>';
   const n=TORRE.lista.filter(p=>TORRE.por.has(String(p.codigo||'').toUpperCase())).length;
   if(!n) return h+'<div class="nota" style="margin:0 0 8px">Nenhuma planta '+esc(TORRE.disc)+(nome(TORRE.disc)?' ('+esc(nome(TORRE.disc))+')':'')+' vigente no CDE com pavimento reconhecido.</div>';
