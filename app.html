@@ -14561,7 +14561,7 @@ function mkTextoNoLugar(x,y,fs,cor,ini,cb,multi,ph){
   st.appendChild(inp); setTimeout(()=>{ inp.focus({preventScroll:true}); inp.select(); st.scrollTop=0; st.scrollLeft=0; },0);   // o foco não pode rolar a prancha
 }
 function mkEditarTexto(m){
-  const d=m.dados||{}, kz=V.zoom/_mkZ0(m), T0=MK_TAMS[d.tam||'M']||MK_TAMS.M, T=Object.fromEntries(Object.entries(T0).map(([a,v])=>[a,v*kz])); let x, y, fs;
+  const d=m.dados||{}, kz=_mkK(m), T0=MK_TAMS[d.tam||'M']||MK_TAMS.M, T=Object.fromEntries(Object.entries(T0).map(([a,v])=>[a,v*kz])); let x, y, fs;
   if(m.tipo==='chamada' && d.b){ const A=pageToScreen(d.a.nx,d.a.ny), B=pageToScreen(d.b.nx,d.b.ny); fs=T.txt; const w=_mkTxtW(d.txt,fs,d.neg?800:600)+12; x=B.x>=A.x?B.x:B.x-w; y=B.y-fs/2-6; }
   else if(m.tipo==='carimbo'){ const A=pageToScreen(d.a.nx,d.a.ny); fs=T.car; x=A.x-60; y=A.y-fs; }
   else if(m.tipo==='imagem'){ const A=pageToScreen(d.a.nx,d.a.ny), B=pageToScreen(d.b.nx,d.b.ny); fs=12*kz*_mkMedFk(d); x=Math.min(A.x,B.x)-3; y=Math.max(A.y,B.y)+6*kz; }
@@ -14609,8 +14609,16 @@ let MK_ESC=1;   // escala dos tamanhos (texto, arco, traço)
 let MK_K=1;   // fator ativo dentro do mkSvg (lido por cotaToSvg/areaToSvg/_mkPonta); fora dele = 1
 // antigos (sem z0): referência = folha com 1600 px no lado maior (~1,5× o enquadrado; ≈ o tamanho que o PDF antigo usava)
 function _mkZLeg(){ try{ const d=pageDims(); return +(1600/Math.max(d.w,d.h)).toFixed(4); }catch(_){ return 1; } }
-function _mkZ0(m){ const z=+(((m&&m.dados)||{}).z0); return z>0?z:_mkZLeg(); }
-function mkSvg(m, prev){ const e0=MK_ESC, k=e0*(V.zoom/_mkZ0(m)); MK_ESC=k; MK_K=k;
+// Item 201: o tamanho NÃO depende mais do zoom em que o desenho foi feito (dados.z0 é ignorado): uma cota
+// feita de perto nascia minúscula na folha. Tamanho = da folha, igual para todos os desenhos da prancha.
+// Medidas: número M ≈ 5 mm numa A0 (proporcional à folha, ~ texto do próprio desenho). Demais: referência antiga.
+// Na tela há um mínimo legível (MK_KMIN); no PDF (MK_SEM_MIN) vale só o tamanho da folha.
+const MK_TIPOS_MED=['cota','cadeia','area','angulo','contagem','nivel'], MK_KMIN=0.75;
+let MK_SEM_MIN=false;
+function _mkZMed(){ try{ const d=pageDims(); return +(2856/Math.max(d.w,d.h)).toFixed(4); }catch(_){ return 1; } }
+function _mkZ0(m){ return MK_TIPOS_MED.includes(m&&m.tipo) ? _mkZMed() : _mkZLeg(); }
+function _mkK(m){ const k=V.zoom/_mkZ0(m); return MK_SEM_MIN ? k : Math.max(k, MK_KMIN); }
+function mkSvg(m, prev){ const e0=MK_ESC, k=e0*_mkK(m); MK_ESC=k; MK_K=k;
   try{ return _mkSvg0(m, prev); } finally{ MK_ESC=e0; MK_K=1; } }
 function _mkSvg0(m, prev){
   const d=m.dados||{}, T0=MK_TAMS[d.tam||'M']||MK_TAMS.M, T=MK_ESC===1?T0:Object.fromEntries(Object.entries(T0).map(([k,v])=>[k,v*MK_ESC]));
@@ -14982,7 +14990,7 @@ function _mkNosHtml(m,P,F){ const n=_mkNos(m); if(!n) return ''; const q=n.ps.ma
 // Item 194: posição atual do número da cota (tela) — a mesma conta do cotaToSvg.
 function _mkCotaLblXY(m){ const d=m.dados||{}, k=_mkCotaPts(d), A=pageToScreen(k.a.nx,k.a.ny), B=pageToScreen(k.b.nx,k.b.ny);
   if(d.lo) return pageToScreen((k.a.nx+k.b.nx)/2+d.lo.dx,(k.a.ny+k.b.ny)/2+d.lo.dy);
-  const K=V.zoom/_mkZ0(m), fk=_mkMedFk(d), pp=Math.atan2(B.y-A.y,B.x-A.x)+Math.PI/2; return { x:(A.x+B.x)/2+Math.cos(pp)*14*K*fk, y:(A.y+B.y)/2+Math.sin(pp)*14*K*fk-4*K*fk }; }
+  const K=_mkK(m), fk=_mkMedFk(d), pp=Math.atan2(B.y-A.y,B.x-A.x)+Math.PI/2; return { x:(A.x+B.x)/2+Math.cos(pp)*14*K*fk, y:(A.y+B.y)/2+Math.sin(pp)*14*K*fk-4*K*fk }; }
 function _mkCotaGrip(m,F){ const q=_mkCotaLblXY(m);
   return `<circle data-vt="1" cx="${F(q.x)}" cy="${F(q.y)}" r="6" fill="#fff" stroke="#F28C28" stroke-width="2" style="cursor:move"><title>Arraste para mudar o lugar do número · duplo clique volta ao lugar padrão</title></circle>`; }
 let _mkTxRs=null, _mkTxUlt=null;
@@ -15772,7 +15780,7 @@ async function mkPdfGerar(o){
     }
 
     // ── captura das pranchas ──
-    MK_SELS=new Set(); MK_OCULTA=!o.mk; if(MK_ON){ MK_ON=false; mkRegua(); } MK_ESC=1;
+    MK_SELS=new Set(); MK_OCULTA=!o.mk; if(MK_ON){ MK_ON=false; mkRegua(); } MK_ESC=1; MK_SEM_MIN=true;   // item 201: PDF = tamanho da folha
     APTS=sel; $('pinsSvg').style.display='none';
     const CAP={};
     for(const pg of pgs){
@@ -15975,7 +15983,7 @@ async function mkPdfGerar(o){
     pdf.save(nome); rvAviso('PDF gerado: '+nome+' ('+N+' folha'+(N>1?'s':'')+')');
   }catch(e){ console.error(e); rvAlerta('Não consegui gerar o PDF: '+((e&&e.message)||e)); }
   finally{
-    MK_ESC=1; APTS=salvo.apts; $('pinsSvg').style.display=salvo.pins; MK_SELS=salvo.sels; MK_OCULTA=salvo.oc; MK_ON=salvo.on;
+    MK_ESC=1; MK_SEM_MIN=false; APTS=salvo.apts; $('pinsSvg').style.display=salvo.pins; MK_SELS=salvo.sels; MK_OCULTA=salvo.oc; MK_ON=salvo.on;
     if(salvo.pg!==V.pageNum){ V.pageNum=salvo.pg; F.valido=false; try{ await carregarPagina(); }catch(_){} }
     V.zoom=salvo.zoom; V.panX=salvo.panX; V.panY=salvo.panY; updateCss(); scheduleRender(0); try{ renderDrawings(); renderPins(); }catch(_){} mkHint(); mkRender();
   }
