@@ -15673,14 +15673,24 @@ async function _mkSvgImg(svg, W, H){
   const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(cl)],{type:'image/svg+xml'}));
   try{ return await new Promise((ok,er)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=er; i.src=url; }); } finally{ setTimeout(()=>URL.revokeObjectURL(url),2000); }
 }
-async function _mkCapturaPagina(prog){
+// Item 204: desenho ou pin além da borda da folha não é cortado — a página exportada cresce até o contorno
+// de tudo (+ margem branca), com a folha no mesmo lugar. out._toCv(nx,ny) = ponto da folha → pixel da imagem.
+async function _mkCapturaPagina(prog, pinsPg){
   const st=$('stage'), cv=$('pdfCanvas'), W=st.clientWidth, H=st.clientHeight, d=_vDims();   // item 199
   const Z=Math.min(4, 3400/Math.max(d.w,d.h)), TW=Math.round(d.w*Z), TH=Math.round(d.h*Z);
-  const out=document.createElement('canvas'); out.width=TW; out.height=TH; const c=out.getContext('2d'); c.fillStyle='#fff'; c.fillRect(0,0,TW,TH);
-  const nx=Math.ceil(TW/W), ny=Math.ceil(TH/H);
+  let x0=0, y0=0, x1=TW, y1=TH;
+  { const mg=Math.round(Math.max(TW,TH)*.015), rP=Math.max(9, Math.round(Math.max(TW,TH)*0.0062)), inc=(a,b,c2,d2)=>{ x0=Math.min(x0,a-mg); y0=Math.min(y0,b-mg); x1=Math.max(x1,c2+mg); y1=Math.max(y1,d2+mg); };
+    V.zoom=Z; V.panX=0; V.panY=0; try{ renderDrawings(); const b=$('drawSvg').getBBox(); if(b && (b.width||b.height)) inc(b.x,b.y,b.x+b.width,b.y+b.height); }catch(_){}
+    (pinsPg||[]).forEach(p=>{ const q=_vPt(p.nx,p.ny); inc(q.x*Z-rP, q.y*Z-3*rP, q.x*Z+rP, q.y*Z); });
+    if(x0>-mg && y0>-mg && x1<TW+mg && y1<TH+mg){ x0=0; y0=0; x1=TW; y1=TH; }   // nada para fora: folha exata, como antes
+    x0=Math.round(Math.max(x0,-TW)); y0=Math.round(Math.max(y0,-TH)); x1=Math.round(Math.min(x1,2*TW)); y1=Math.round(Math.min(y1,2*TH)); }
+  const OW=x1-x0, OH=y1-y0;
+  const out=document.createElement('canvas'); out.width=OW; out.height=OH; const c=out.getContext('2d'); c.fillStyle='#fff'; c.fillRect(0,0,OW,OH);
+  out._toCv=(nx,ny)=>{ const q=_vPt(nx,ny); return { x:q.x*Z-x0, y:q.y*Z-y0 }; };
+  const nx=Math.ceil(OW/W), ny=Math.ceil(OH/H);
   for(let iy=0;iy<ny;iy++) for(let ix=0;ix<nx;ix++){
     prog&&prog(Math.round(100*(iy*nx+ix)/(nx*ny)));
-    V.zoom=Z; V.panX=ix*W; V.panY=iy*H; updateCss(); scheduleRender(0); await _mkEsperaRender();
+    V.zoom=Z; V.panX=x0+ix*W; V.panY=y0+iy*H; updateCss(); scheduleRender(0); await _mkEsperaRender();
     try{ renderDrawings(); }catch(_){}
     const sr=st.getBoundingClientRect(), cr=cv.getBoundingClientRect(), kx=cv.width/cr.width, ky=cv.height/cr.height;
     c.drawImage(cv,(sr.left-cr.left)*kx,(sr.top-cr.top)*ky,W*kx,H*ky, ix*W,iy*H,W,H);
@@ -15692,7 +15702,7 @@ async function _mkCapturaPagina(prog){
 function _mkPinR(cvs){ return Math.max(9, Math.round(Math.max(cvs.width,cvs.height)*0.0062)); }
 function _mkPinsDesenha(cvs, pins){
   const c=cvs.getContext('2d'), r=_mkPinR(cvs);
-  pins.forEach(p=>{ const x=p.nx*cvs.width, y=p.ny*cvs.height, cy=y-1.6*r;
+  pins.forEach(p=>{ const q=cvs._toCv?cvs._toCv(p.nx,p.ny):{x:p.nx*cvs.width,y:p.ny*cvs.height}, x=q.x, y=q.y, cy=y-1.6*r;
     c.beginPath(); c.moveTo(x,y); c.lineTo(x-r*.62,cy+r*.78); c.arc(x,cy,r,2.243,0.899+2*Math.PI); c.closePath();
     c.fillStyle=p.cor; c.fill(); c.lineWidth=Math.max(2,r*.16); c.strokeStyle='#fff'; c.stroke();
     c.fillStyle='#fff'; c.font=`800 ${Math.round(r*(p.n>=100?.78:p.n>=10?.95:1.1))}px "Segoe UI",Arial,sans-serif`; c.textAlign='center'; c.textBaseline='middle'; c.fillText(String(p.n),x,cy+r*.06); });
@@ -15700,7 +15710,7 @@ function _mkPinsDesenha(cvs, pins){
 // Recorte da prancha em volta do pin (para a ficha), pin destacado em laranja.
 function _mkRecorte(cvs, p){
   const r=_mkPinR(cvs), S=Math.max(cvs.width,cvs.height), w=Math.min(cvs.width,Math.round(S*.17)), h=Math.min(cvs.height,Math.round(w*.75));
-  const px=p.nx*cvs.width, py=p.ny*cvs.height-1.6*r;
+  const q=cvs._toCv?cvs._toCv(p.nx,p.ny):{x:p.nx*cvs.width,y:p.ny*cvs.height}, px=q.x, py=q.y-1.6*r;
   const x=Math.max(0,Math.min(cvs.width-w,Math.round(px-w/2))), y=Math.max(0,Math.min(cvs.height-h,Math.round(py-h/2)));
   const o=document.createElement('canvas'); o.width=w; o.height=h; const c=o.getContext('2d'); c.fillStyle='#fff'; c.fillRect(0,0,w,h);
   c.drawImage(cvs,x,y,w,h,0,0,w,h); c.strokeStyle='#E8960A'; c.lineWidth=Math.max(3,r*.22); c.beginPath(); c.arc(px-x,py-y,r*1.9,0,7); c.stroke();
@@ -15797,7 +15807,7 @@ async function mkPdfGerar(o){
     const CAP={};
     for(const pg of pgs){
       if(pg!==V.pageNum){ V.pageNum=pg; F.valido=false; await carregarPagina(); }
-      const cvs=await _mkCapturaPagina(p=>prog('prancha'+(pgs.length>1?' pág. '+pg:''),p));
+      const cvs=await _mkCapturaPagina(p=>prog('prancha'+(pgs.length>1?' pág. '+pg:''),p), pins.filter(p=>p.pg===pg));
       _mkPinsDesenha(cvs, pins.filter(p=>p.pg===pg));
       CAP[pg]={ cvs, d:cvs.toDataURL('image/jpeg',.9) };
     }
