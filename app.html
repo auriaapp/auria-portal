@@ -3797,6 +3797,7 @@ async function carregarPagina(){
   b.pageNum=V.pageNum;
   b.page=await b.doc.getPage(b.pageNum);
   setBaseShims();
+  try{ _trenaPg(); }catch(_){}   // item 192: escala da página aberta
   $('pageLbl').textContent=V.pageNum+' / '+b.doc.numPages;
 }
 
@@ -3974,6 +3975,7 @@ async function mudarPagina(delta){
   F.valido=false;                                        // página nova: quadro antigo não vale
   await carregarPagina();
   fitPage();
+  try{ if(_trenaHerdada()) rvAviso('Pág. '+n+' sem calibragem própria: as medidas usam a '+_trenaRotulo().replace(/^escala /,'escala ')+'. Calibre esta página se a escala for outra.'); renderCotaPanel(); mkRender(); }catch(_){}
 }
 
 // ── Interação: roda do mouse (zoom no cursor) e arraste (pan) ───────────────
@@ -5283,16 +5285,30 @@ async function carregarTrena(){
   try{
     const { data }=await sb.from('camadas_estado_auria').select('trena_json')
       .eq('empreendimento_id',EMP.id).eq('prancha_id',PRANCHA.id).maybeSingle();
-    if(data&&data.trena_json){ TRENA={ m_por_pt:data.trena_json.m_por_pt||null, cotas:data.trena_json.cotas||[], areas:data.trena_json.areas||[] }; }
+    if(data&&data.trena_json){ const j=data.trena_json; TRENA={ m_por_pt:null, m_base:j.m_por_pt||null, pg_base:j.pg_base||null, esc_pg:j.esc_pg||{}, cotas:j.cotas||[], areas:j.areas||[] }; }
   }catch(e){ console.warn('carregarTrena:',e.message||e); }
+  _trenaPg();
 }
+// Item 192: calibragem por PÁGINA. trena_json.m_por_pt = escala geral (1ª calibrada; quem lê só ele segue funcionando),
+// esc_pg {pg: m_por_pt} = a de cada página. TRENA.m_por_pt = a da página aberta (própria ou herdada da geral).
+function _trenaNPg(){ return (LAYERS[0]&&LAYERS[0].doc&&LAYERS[0].doc.numPages)||1; }
+function _trenaPg(){ const e=TRENA.esc_pg||{}, pg=V.pageNum||1;
+  if(e[pg]>0){ TRENA.m_por_pt=e[pg]; TRENA._her=0; }
+  else { TRENA.m_por_pt=TRENA.m_base||null; TRENA._her=TRENA.m_base?(TRENA.pg_base||-1):0; } }
+function _trenaCalibrar(v){ const pg=V.pageNum||1; TRENA.esc_pg=Object.assign({}, TRENA.esc_pg||{}); TRENA.esc_pg[pg]=v;
+  if(!TRENA.m_base || TRENA.pg_base===pg || _trenaNPg()<=1){ TRENA.m_base=v; TRENA.pg_base=pg; }
+  _trenaPg(); salvarTrena(); }
+function _trenaRotulo(){ if(!TRENA.m_por_pt) return null; if(_trenaNPg()<=1) return 'escala da prancha calibrada';
+  return TRENA._her ? (TRENA._her>0?'escala herdada da pág. '+TRENA._her:'escala geral da prancha (calibrada antes, sem página)') : 'escala da pág. '+(V.pageNum||1)+' calibrada'; }
+function _trenaHerdada(){ return !!(TRENA.m_por_pt && TRENA._her && _trenaNPg()>1); }
 let _saveTrenaTimer=null;
 function salvarTrena(){
   if(!(EMP&&PRANCHA)) return;
   clearTimeout(_saveTrenaTimer);
   _saveTrenaTimer=setTimeout(async()=>{
     try{ await sb.from('camadas_estado_auria').upsert({
-        empreendimento_id:EMP.id, prancha_id:PRANCHA.id, trena_json:TRENA, atualizado_por:USER.id
+        empreendimento_id:EMP.id, prancha_id:PRANCHA.id, atualizado_por:USER.id,
+        trena_json:{ m_por_pt:TRENA.m_base||null, pg_base:TRENA.pg_base||null, esc_pg:TRENA.esc_pg||{}, cotas:TRENA.cotas||[], areas:TRENA.areas||[] }
       }, { onConflict:'empreendimento_id,prancha_id' }); }
     catch(e){ console.warn('salvarTrena:',e.message||e); }
   },400);
@@ -5316,7 +5332,7 @@ function renderCotaPanel(){
   el.innerHTML=`<div style="display:flex;align-items:center;margin-bottom:6px">
       <b style="flex:1;font-size:12px">Medidas</b>
       <button onclick="toggleCota()" style="background:none;border:none;color:var(--mut);cursor:pointer;font-size:14px">✕</button></div>
-    <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span style="flex:1;font-size:10.5px;color:${calOk?'var(--ok)':'var(--warn)'}">${calOk?'✓ Escala calibrada':'⚠ Escala não calibrada'}</span>
+    <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span style="flex:1;font-size:10.5px;color:${calOk&&!_trenaHerdada()?'var(--ok)':'var(--warn)'}">${!calOk?'⚠ Escala não calibrada':_trenaHerdada()?'⚠ '+esc(_trenaRotulo())+' — calibre esta página se a escala for outra':'✓ '+esc(_trenaRotulo().replace(/^e/,'E'))}</span>
       <button class="btn-sec" onclick="setCotaMode('cal')" style="padding:4px 9px;font-size:11px${COTA_MODE==='cal'?';background:var(--accent);border-color:var(--accent);color:#fff':''}">Calibrar</button></div>
     <div class="medFer">${fer}</div>
     <div style="max-height:min(46vh,360px);overflow:auto">${medPainelHtml()}</div>`;
@@ -5380,7 +5396,7 @@ function cotaEnd(e){
         const v=prompt('Comprimento real deste segmento, em metros:', '');
         const m=parseFloat((v||'').replace(',','.'));
         if(m>0){
-          TRENA.m_por_pt=m/Lpt; salvarTrena();
+          _trenaCalibrar(m/Lpt);   // item 192: vale para a página aberta
           COTA_MODE=null;                                      // calibrou → mede como marcação da análise (item 121), não na prancha
           setTimeout(()=>{ try{ if($('cotaPanel').style.display!=='none') toggleCota(); mkToggle(true); MK_MED='cota'; mkFerr('medir'); }catch(_){} },0);
         }
@@ -14776,7 +14792,7 @@ function mkPainelHtml(objs, ferr){
       return `<div class="mkpSec">${lb('Peça', um&&g!=='porta'?String(MK_GAB[g].w.toFixed(2)+' × '+MK_GAB[g].h.toFixed(2)).replace(/\./g,',')+' m':null)}<div class="mkpChs">${pc('porta','Porta',{w:.8})}${pc('pia','Lavatório')}${pc('vaso','Vaso')}</div></div>`
         +(g==='porta'?`<div class="mkpSec">${lb('Largura da folha', w===MK_MISTO?'misto':String((+w).toFixed(2)).replace('.',',')+' m')}<div class="mkpChs">${MK_GAB.porta.larg.map(x=>`<button class="mkpCh ${w===x?'on':''}" onclick="mkProp('gab',{w:${x}})">${String(x.toFixed(2)).replace('.',',')}</button>`).join('')}<button class="mkpCh ${w!==MK_MISTO&&!MK_GAB.porta.larg.includes(w)?'on':''}" onclick="mkGabLarg()">outra…</button></div></div>`
           +`<div class="mkpSec">${lb('Abre para')}<div class="mkpSeg"><button class="${dr==='e'?'on':''}" onclick="mkProp('gab',{dir:'e'})">esquerda</button><button class="${dr==='d'?'on':''}" onclick="mkProp('gab',{dir:'d'})">direita</button></div></div>`:'')
-        +`<div class="mkpSec">${lb('Posição')}<div class="mkpChs"><button class="mkpCh" onclick="mkGabGirar()">${_mkIc('girar',13)} girar 90°</button><button class="mkpCh" onclick="mkGabEspelhar()">${_mkIc('espelhar',13)} espelhar</button></div>${ferr?`<div class="mkpNt">Teclas: <b>R</b> gira e <b>X</b> espelha antes de clicar.</div>`:''}<div class="mkpNt">${TRENA.m_por_pt?'✓ escala da prancha calibrada':'⚠ calibre a escala no Medidas'}</div></div>`; },
+        +`<div class="mkpSec">${lb('Posição')}<div class="mkpChs"><button class="mkpCh" onclick="mkGabGirar()">${_mkIc('girar',13)} girar 90°</button><button class="mkpCh" onclick="mkGabEspelhar()">${_mkIc('espelhar',13)} espelhar</button></div>${ferr?`<div class="mkpNt">Teclas: <b>R</b> gira e <b>X</b> espelha antes de clicar.</div>`:''}<div class="mkpNt">${TRENA.m_por_pt?(_trenaHerdada()?'⚠ ':'✓ ')+esc(_trenaRotulo()):'⚠ calibre a escala no Medidas'}</div></div>`; },
     simbTx:()=>{ const t=tipos[0]; return `<div class="mkpSec">${lb(t==='nivel'?'Valor do nível':t==='eixo'?'Identificação do eixo':'Número da revisão')}${inp('txt',t==='nivel'?'+1,55':t==='eixo'?'A':'1')}${t==='nivel'?'<div class="mkpNt">em metros (+1,55); aceita texto livre</div>':''}</div>`; },
     corte:()=>`<div class="mkpSec">${lb('Identificação')}<div class="mkpChs">${inp('txt','A')}<span style="color:var(--mut);font-weight:700">${esc(v('txt')===MK_MISTO?'':(v('txt')||'A'))} – ${esc(v('txt')===MK_MISTO?'':(v('txt')||'A'))}</span></div></div>`
       +(ferr?'':`<div class="mkpSec">${lb('Direção das setas')}<div class="mkpSeg"><button class="${v('inv')===false?'on':''}" onclick="mkProp('inv',false)">um lado</button><button class="${v('inv')===true?'on':''}" onclick="mkProp('inv',true)">outro lado</button></div></div>`),
@@ -14824,7 +14840,7 @@ function mkRegua(){
     const nm=MK_TOOL==='medir'?MK_MED_NOME[MK_MED]:((MK_TOOLS.find(x=>x[0]===MK_TOOL)||[])[2]||'');
     pr=`<div class="mkpHd">${_mkIc(MK_TOOL==='medir'?MK_MED:MK_TOOL,15)}<b>${esc(nm)}</b><small>${apt?'novo desenho':'nova marcação'}</small></div>`+alvoTx;
     if(MK_TOOL==='medir') pr+=`<div class="mkpSec">${'<div class="mkpChs">'+Object.keys(MK_MED_NOME).map(k=>`<button class="mkpCh ${MK_MED===k?'on':''}" ${!TRENA.m_por_pt&&!MK_MED_SEMESC.includes(k)?'disabled':''} title="${esc(MK_MED_NOME[k])}" onclick="mkUsarIt('m:${k}','medir')">${_mkIc(k,14)}</button>`).join('')+'</div>'}`
-      +`<div class="mkpNt">${MK_MED_SEMESC.includes(MK_MED)?'não depende da escala':TRENA.m_por_pt?'✓ escala da prancha calibrada':'⚠ calibre a escala no Medidas'}</div><div class="mkpNt">Nome, unidade e terminação: selecione a medida depois de feita.</div></div>`;
+      +`<div class="mkpNt">${MK_MED_SEMESC.includes(MK_MED)?'não depende da escala':TRENA.m_por_pt?(_trenaHerdada()?'⚠ '+esc(_trenaRotulo())+' — calibre esta página se for outra':'✓ '+esc(_trenaRotulo())):'⚠ calibre a escala no Medidas'}</div><div class="mkpNt">Nome, unidade e terminação: selecione a medida depois de feita.</div></div>`;
     else pr+=mkPainelHtml([{tipo:MK_TOOL,dados:mkEst(MK_TOOL)}], MK_TOOL);
   } else if(MK_SELS.size && pode){
     const objs=mkSelObjs();
