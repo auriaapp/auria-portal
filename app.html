@@ -3072,20 +3072,28 @@ async function _anRestaurar3D(an){
 // arquivo local. Compatível com análises salvas ANTES desta correção: sem
 // os campos novos, tudo cai no caminho local de sempre (hash).
 function _metaEhCde(m){ return m && m.origem==='cde' && !!m.cde_documento_id; }
+// Item 202: PDFs do computador já abertos nesta sessão ficam guardados (pelo hash): trocar de análise e
+// voltar não pede o arquivo de novo. Só some ao recarregar a página. 8 no máximo (os mais recentes).
+const _PDF_LOCAL=new Map();
+function _pdfLocalGuardar(hash,file,doc,page){ if(!hash||!doc||!page) return; _PDF_LOCAL.delete(hash); _PDF_LOCAL.set(hash,{file,doc,page});
+  while(_PDF_LOCAL.size>8) _PDF_LOCAL.delete(_PDF_LOCAL.keys().next().value); }
+function _pdfLocalObj(){ const o={}; _PDF_LOCAL.forEach((v,k)=>{ o[k]=v; }); return o; }
+function _pdfLocalFaltam(an){ return (an.pranchas||[]).filter(m=>!_metaEhCde(m) && !_PDF_LOCAL.has(m.arquivo_hash)); }
 function abrirAnaliseSel(){
   const id=$('selAnalise').value; if(!id){ alert('Escolha uma análise salva.'); return; }
   const an=ANALISES.find(a=>a.id===id); if(!an) return;
   const metas=an.pranchas||[];
   const locais=metas.filter(m=>!_metaEhCde(m));
-  if(!locais.length){
-    // 100% do CDE — recarrega sozinha, sem pedir nada ao usuário.
-    restaurarAnalise(an, {}).catch(e=>alert('Erro ao abrir a análise: '+((e&&e.message)||e)));
+  const faltam=_pdfLocalFaltam(an);
+  if(!faltam.length){
+    // 100% do CDE ou PDFs locais já abertos nesta sessão — recarrega sozinha, sem pedir nada ao usuário.
+    restaurarAnalise(an, _pdfLocalObj()).catch(e=>alert('Erro ao abrir a análise: '+((e&&e.message)||e)));
     return;
   }
   _analisePend=an;
-  const nCde=metas.length-locais.length;
-  alert('Selecione '+locais.length+' PDF(s) local(is) desta análise'
-    +(nCde?' (as '+nCde+' do CDE são recarregadas automaticamente)':'')+'.');
+  const nCde=metas.length-locais.length, nJa=locais.length-faltam.length;
+  alert('Selecione '+(faltam.length===1?'o PDF local':'os '+faltam.length+' PDFs locais')+' desta análise: '+faltam.map(m=>m.arquivo_nome||'(sem nome)').join(', ')
+    +((nCde||nJa)?' ('+[nCde?nCde+' do CDE':'', nJa?nJa+' já aberto(s) nesta sessão':''].filter(Boolean).join(' e ')+' entram sozinhos)':'')+'.');
   const inp=$('pdfInputMulti'); inp.value=''; inp.click();
 }
 // Restaura uma análise salva, remontando LAYERS na ordem original.
@@ -3179,9 +3187,9 @@ async function onMultiFiles(files){
       if(f.type!=='application/pdf' && !f.name.toLowerCase().endsWith('.pdf')) continue;
       const buf=await f.arrayBuffer(); const hash=await sha256Hex(buf);
       const doc=await pdfjsLib.getDocument({data:buf}).promise; const page=await doc.getPage(1);
-      byHash[hash]={file:f,doc,page};
+      byHash[hash]={file:f,doc,page}; _pdfLocalGuardar(hash,f,doc,page);
     }
-    await restaurarAnalise(an, byHash);
+    await restaurarAnalise(an, Object.assign(_pdfLocalObj(), byHash));
   }catch(e){ console.error(e); alert('Erro ao abrir a análise: '+((e&&e.message)||e)); }
 }
 
@@ -3196,6 +3204,7 @@ async function abrirPdfLocal(file, overlay){
     const hash=await sha256Hex(buf);                       // hash ANTES (pdf.js consome o buffer)
     const doc=await pdfjsLib.getDocument({data:buf}).promise;
     const page=await doc.getPage(1);
+    _pdfLocalGuardar(hash,file,doc,page);   // item 202
     const pr=await registrarPranchaDb(file.name, hash, doc, page);
     // dedução da disciplina pela nomenclatura (grava se ainda vazia)
     if(!pr.disciplina){ const d=deduzDisc(file.name);
@@ -13446,8 +13455,8 @@ async function rvAnAbrir(id, semPerguntar){
     const soCde=!(an.pranchas||[]).some(m=>!_metaEhCde(m));
     if(soCde) await rvAnPrepTroca(an); else await rvAnLimpar();   // só CDE: troca só a diferença (item 109)
     ANALISE_ATUAL=null;   // se falhar no meio, a tela vira rascunho e não a análise anterior
-    if(!APP_PJ && !soCde){ $('selAnalise').value=id; abrirAnaliseSel(); return; }   // PDFs locais: fluxo antigo pede os arquivos
-    await restaurarAnalise(an,{},soCde);
+    if(!APP_PJ && !soCde && _pdfLocalFaltam(an).length){ $('selAnalise').value=id; abrirAnaliseSel(); return; }   // PDFs locais que ainda não foram abertos nesta sessão: pede só esses
+    await restaurarAnalise(an, soCde?{}:_pdfLocalObj(), soCde);   // item 202
     anRecente(id);   // item 108
     if(!anDaPasta(AN_PASTA).some(a=>a.id===id)){ AN_PASTA=anPastaDe(id); _anGrava('pasta',AN_PASTA); }   // item 125: a barra vai para a pasta dela
     anUltGuardar(id);
