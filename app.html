@@ -2995,7 +2995,19 @@ function _anColetar(){
   let cam=null;
   try{ if(F3D && F3D.camera && F3D.controls){ const c=F3D.camera.position, t=F3D.controls.target; cam={ p:[c.x,c.y,c.z], t:[t.x,t.y,t.z] }; } }catch(_){}
   const split=document.body.classList.contains('split');
-  return { pranchas, modelos, vista:{ modo: split?'split':(F3D_MODO?'3d':'2d'), prim: split?SPLIT_PRIM:null, cam, verif:rvVerifColetar() } };
+  return { pranchas, modelos, vista:{ modo: split?'split':(F3D_MODO?'3d':'2d'), prim: split?SPLIT_PRIM:null, cam, verif:rvVerifColetar(), pr3d:pr3dVistaColetar() } };
+}
+// Itens 209/210: prancha sobreposta ao modelo faz parte da análise (modo, aparência, opacidade, altura, andar).
+function pr3dVistaColetar(){ try{ if(!PR3D.on || !PR3D.pid) return null; return { pid:PR3D.pid, modo:PR3D.modo, ap:PR3D.ap, opac:PR3D.opac, alt:PR3D.alt, andar:PR3D.andar||0, vis:PR3D.vis!==false }; }catch(_){ return null; } }
+function pr3dSig(v){ return v ? [v.pid,v.modo,v.ap,v.alt].join(':') : ''; }
+async function pr3dVistaRestaurar(v){
+  if(!v || !F3D || !B3 || !LAYERS[0] || !PRANCHA || PRANCHA.id!==v.pid) return;
+  Object.assign(PR3D, { modo:v.modo||'corte', ap:v.ap||'linhas', opac:v.opac!=null?+v.opac:0.85, alt:v.alt!=null?+v.alt:1.2 });
+  PR3D.on=true; PR3D.aberto=false; await pr3dCarregar();
+  if(v.andar && PR3D.andares[v.andar]){ PR3D.andar=+v.andar; pr3dMontar(false); }
+  try{ B3.pranchaOpacidade(F3D, PR3D.opac); }catch(_){}
+  if(v.vis===false){ PR3D.vis=false; try{ B3.pranchaVisivel(F3D,false); }catch(_){} }
+  pr3dRender(); try{ rvNavRender(); }catch(_){}
 }
 function _anErroMsg(e){
   const m=(e&&e.message)||String(e);
@@ -3057,6 +3069,7 @@ async function _anRestaurar3D(an){
   if(split){ SPLIT_PRIM = vista.prim==='3d' ? '3d' : '2d'; document.body.classList.add('split'); if(SPLIT_PRIM==='3d') document.body.classList.add('split-3dleft'); }
   await f3dModo(true, preSel);
   _splitBtns(!!split); _splitResize();
+  if(vista.pr3d){ try{ await pr3dVistaRestaurar(vista.pr3d); }catch(e){ console.warn('prancha no 3D (análise):', e); } }
   if(vista.cam && F3D && F3D.camera && F3D.controls){
     try{
       F3D.camera.position.set(vista.cam.p[0], vista.cam.p[1], vista.cam.p[2]);
@@ -7464,7 +7477,7 @@ function f3dToolSync(){
 // piso (folha no piso) e planta (corte + câmera de cima). Celular: só vê.
 const PR3D_ALT=1.2, PR3D_ESC50=50*0.0254/72;
 let PR3D={ on:false, aberto:false, modo:'corte', ap:'linhas', opac:0.85, pid:null, row:null, pav:null, pavOrig:'', andares:[], andar:0,
-  folha:null, pick:null, pp:[], pq:[], pw:[], rec:null, pend:null, corteMeu:false, msg:'', carregando:false, vx:null };
+  folha:null, pick:null, pp:[], pq:[], pw:[], rec:null, pend:null, corteMeu:false, msg:'', carregando:false, vx:null, alt:1.2 };
 function pr3dReset(){
   try{ pr3dVistaFim(); }catch(_){} PR3D.hov2=null; const pb=$('pr3dBarra'); if(pb) pb.remove();
   pr3dDetLimpar(); if(PR3D_DET.raf){ cancelAnimationFrame(PR3D_DET.raf); PR3D_DET.raf=0; }
@@ -7476,12 +7489,12 @@ function pr3dToggle(){
   if(!F3D || !B3){ f3dDica('Abra um modelo no 3D primeiro.'); return; }
   if(PR3D.on && !PR3D.aberto){ PR3D.aberto=true; pr3dRender(); return; }
   if(PR3D.on){ pr3dDesligar(); return; }
-  PR3D.on=true; PR3D.aberto=true; pr3dCarregar();
+  PR3D.on=true; PR3D.aberto=true; pr3dCarregar().then(()=>{ try{ rvNavRender(); }catch(_){} });
 }
 function pr3dDesligar(){
   if(PR3D.corteMeu && F3D && B3){ try{ B3.corteRemover(F3D); }catch(_){} }
   try{ pr3dHachura(true); }catch(_){}
-  pr3dReset(); renderDrawings();
+  pr3dReset(); renderDrawings(); try{ rvNavRender(); }catch(_){}
 }
 function pr3dRecolher(){ PR3D.aberto=false; pr3dRender(); }
 // Prancha base mudou com o 3D ligado (outra análise, outro pavimento): recarrega.
@@ -7759,7 +7772,7 @@ function pr3dMontar(enquadrar, soPlano){
   const T=pr3dT(), [u0,v0,u1,v1]=PR3D.folha.R, cs=[[u0,v0],[u1,v0],[u1,v1],[u0,v1]];
   const piso=(pr3dCotaMan()==null ? PR3D.andares.filter(a=>a.y!=null).map(a=>a.y) : [y]);
   const yc=soPlano ? pr3dYCorte() : null;
-  const ys=PR3D.modo==='piso' ? piso.map(v=>v+0.006) : [(yc!=null?yc:y+PR3D_ALT)-0.004];
+  const ys=PR3D.modo==='piso' ? piso.map(v=>v+0.006) : [(yc!=null?yc:y+PR3D.alt)-0.004];
   pr3dDetLimpar(); PR3D.ysPlano=ys;
   B3.pranchaPlano(F3D, { canvas:PR3D.folha.canvas, cantos:cs.map(([u,v])=>pr3dW(T,u,v)), uv:[[0,1],[1,1],[1,0],[0,0]], ys, opac:PR3D.opac, sobre:PR3D.modo!=='piso', mipmaps:PR3D.folha.mips });
   if(!soPlano) pr3dAplicarModo(enquadrar);
@@ -7779,7 +7792,7 @@ function pr3dAplicarModo(enquadrar){
   const y=pr3dYProj(); if(y==null) return;
   const [bx,by,bz]=B3.origemProjeto(F3D);
   if(PR3D.modo==='piso'){ if(PR3D.corteMeu){ try{ B3.corteRemover(F3D); }catch(_){} PR3D.corteMeu=false; } pr3dHachura(true); }
-  else { pr3dHachura(false); PR3D._aplicando=true; try{ B3.corteHorizontal(F3D, y+by+PR3D_ALT); }finally{ PR3D._aplicando=false; } PR3D.corteMeu=true; }
+  else { pr3dHachura(false); PR3D._aplicando=true; try{ B3.corteHorizontal(F3D, y+by+PR3D.alt); }finally{ PR3D._aplicando=false; } PR3D.corteMeu=true; }
   if(PR3D.modo==='planta' && enquadrar!==false){
     const T=pr3dT(), [u0,v0,u1,v1]=PR3D.folha.R, c=pr3dW(T,(u0+u1)/2,(v0+v1)/2), lado=Math.hypot(T.a,T.b)*Math.max(u1-u0,v1-v0);
     B3.vistaDeCima(F3D, { x:c[0]+bx, y:y+by, z:c[1]+bz }, lado);
@@ -7790,6 +7803,9 @@ async function pr3dSetAp(ap){ PR3D.ap=ap; pr3dRender(); if(await pr3dFolha()===f
 function pr3dSetOpac(v){ PR3D.opac=v/100; if(F3D&&B3) B3.pranchaOpacidade(F3D, PR3D.opac); const e=$('pr3dOpV'); if(e) e.textContent=v+'%'; }
 async function pr3dSetPav(id){ PR3D.pav=(CDE_PAVS||[]).find(p=>p.id===id)||null; PR3D.pavOrig=PR3D.pav?'escolhido':''; PR3D.cotaMan=null; PR3D.msg='Lendo o pavimento no modelo…'; pr3dRender();
   await pr3dAndares(); PR3D.msg=''; pr3dMontar(true); pr3dRender(); }
+// Item 211: altura do corte acima do piso (0,10 a 6,00 m). Vale para Corte e Planta.
+function pr3dSetAlt(txt){ const v=parseFloat(String(txt).replace(',','.')); if(!isFinite(v)) { pr3dRender(); return; }
+  PR3D.alt=Math.max(0.1, Math.min(6, v)); pr3dMontar(false); pr3dRender(); }
 function pr3dSetAndar(i){ PR3D.andar=+i; pr3dMontar(true); pr3dRender(); }
 async function pr3dSetCota(txt){
   const v=parseFloat(String(txt).replace(',','.')); if(!isFinite(v)) return;
@@ -8014,7 +8030,8 @@ function pr3dRender(){
   if(y!=null) h+='<div class="nota" style="margin:-4px 0 6px">'+(pr3dCotaMan()!=null?'cota digitada':ao&&ao.orig==='andar'?'nível do andar no IFC (o andar não tem laje no modelo)':'topo da laje no modelo')+'</div>';
   if(y==null) h+='<div class="nota" style="margin:-4px 0 6px;color:#E9B44C">'+(PR3D.pav?'Não achei laje deste pavimento no modelo: digite a cota.':'Escolha o pavimento da prancha.')+'</div>';
   h+='<div style="margin:2px 0 8px">'+st+'</div>'
-    +'<div class="seg" style="margin-bottom:7px"><button'+sel(PR3D.modo==='corte')+' onclick="pr3dSetModo(\'corte\')" title="Corta o modelo a 1,20 m do piso; a folha fica no plano do corte">Corte 1,20</button><button'+sel(PR3D.modo==='piso')+' onclick="pr3dSetModo(\'piso\')" title="Folha no piso, sem corte">Piso</button><button'+sel(PR3D.modo==='planta')+' onclick="pr3dSetModo(\'planta\')" title="Corte + câmera de cima">Planta</button></div>'
+    +'<div class="seg" style="margin-bottom:7px"><button'+sel(PR3D.modo==='corte')+' onclick="pr3dSetModo(\'corte\')" title="Corta o modelo na altura escolhida; a folha fica no plano do corte">Corte '+pr3dFmt(PR3D.alt,2)+'</button><button'+sel(PR3D.modo==='piso')+' onclick="pr3dSetModo(\'piso\')" title="Folha no piso, sem corte">Piso</button><button'+sel(PR3D.modo==='planta')+' onclick="pr3dSetModo(\'planta\')" title="Corte + câmera de cima">Planta</button></div>'
+    +(PR3D.modo!=='piso'?'<div class="lin"><span>Altura do corte</span><input class="pr3dCota" value="'+pr3dFmt(PR3D.alt,2)+'" placeholder="m" title="Altura do corte acima do piso, em metros. A folha fica no plano do corte." onchange="pr3dSetAlt(this.value)"></div>':'')
     +'<div class="seg" style="margin-bottom:7px"><button'+sel(PR3D.ap==='linhas')+' onclick="pr3dSetAp(\'linhas\')">Só linhas</button><button'+sel(PR3D.ap==='folha')+' onclick="pr3dSetAp(\'folha\')">Folha branca</button></div>'
     +'<div class="lin"><span>Opacidade</span><i class="val" id="pr3dOpV">'+Math.round(PR3D.opac*100)+'%</i></div>'
     +'<input type="range" min="10" max="100" value="'+Math.round(PR3D.opac*100)+'" oninput="pr3dSetOpac(this.value)" style="width:100%;accent-color:#F28C28">';
@@ -12422,7 +12439,7 @@ function rvNavRender(){
       h+=`<div class="rvEtC ${ant?'ant':''}">`;
       cs.sort((a,b)=>a.t===b.t?a.cod.localeCompare(b.cod):(a.t==='2d'?-1:1)).forEach(x=>{
         const naDir=x.t==='bim'?(rvModOnde(x.id)==='peer'||(rvModOnde(x.id)==='main'&&rvJanDe('3')===1)):(RV_PEER_IT.some(y=>y.t==='2'&&y.id===x.id)||(rv2dAberto(x.id)&&rvJanDe('2')===1));
-        const st = !x.ab?'':'<span class="rvSt" style="background:var(--rvLarT);color:var(--rvLar)">'+(rvDuplaAgora()?(naDir?'Direita':'Esquerda'):(x.t==='bim'?'● no 3D':(rvEhBase(x.id)?'base':'camada')))+'</span>';
+        const st = !x.ab?'':'<span class="rvSt" style="background:var(--rvLarT);color:var(--rvLar)">'+(rvDuplaAgora()?(naDir?'Direita':'Esquerda'):(x.t==='bim'?'● no 3D':(rvEhBase(x.id)?(PR3D.on&&PR3D.pid&&PRANCHA&&LAYERS[0]&&LAYERS[0].prancha.cde_documento_id===x.id?'base · no 3D':'base'):'camada')))+'</span>';
         const dica=(x.ant?'Etapa anterior — '+rvEtapaAtual(x.t,x.disc,T)+' é a atual. ':'')+(x.ab?(x.t==='bim'?'Clique: descarrega · botão direito: opções':'Clique: ajustes da camada · botão direito: remover'):'Clique para abrir');
         h+=`<div class="rvIt ${x.ab?'ab':''}" title="${esc(dica)}" draggable="true" ondragstart="rvDragIni(event,'${x.t}','${x.id}')" onclick="rvClicar(event,'${x.t}','${x.id}')" oncontextmenu="rvCtx(event,'${x.t}','${x.id}')">`
           +`<span class="rvDt ${x.t==='bim'?'rvD3':'rvD2'}">${x.t==='bim'?'BIM':'2D'}</span><div class="tx"><span class="cod" title="${esc(x.cod)}">${esc(x.cod)}</span><span class="tt" title="${esc(x.tt)}">${esc(x.tt)}</span></div>${x.ant?'<span class="rvWarn" title="Etapa anterior">'+_icH('alerta',12)+'</span>':''}${st}</div>`;
@@ -13276,6 +13293,7 @@ function rvTornarBase(i){
 function rvCamCtx(ev,i){
   ev.preventDefault(); ev.stopPropagation();
   if(i>0) rvMenu(ev,[{ic:'⇱', t:'Tornar base', f:()=>rvTornarBase(i)},{ic:'✕', t:'Remover camada', f:()=>camRemover(i)}]);
+  else rvMenu(ev,[{ic:'⟳', t:'Girar 90° (horário)', f:()=>vGirar(90)},{ic:'⟲', t:'Girar 90° (anti-horário)', f:()=>vGirar(-90)},{ic:'⚙', t:'Ajustes da base…', f:()=>rvCamWin(0, ev.target.closest('.rvPr'))}]);   // item 206
 }
 function rvCtx(ev, t, id){
   ev.preventDefault();
@@ -13306,9 +13324,9 @@ let RV_AN_ABRINDO=null;   // id da análise em abertura: trava troca e salvar at
 let RV_AN_PROX=null;      // clique feito durante a abertura (outra aba ou ＋): executa assim que terminar
 const rvAnSigMods=l=>(l||[]).map(m=>(m.documento_id||m.arquivo_id)+(m.cor||'')).sort().join(',');   // ordem de carga não é mudança
 function rvAnSigCur(){ const c=_anColetar();
-  return c.pranchas.map(p=>(p.cde_documento_id||p.arquivo_hash||p.prancha_id)+(p.cor||'')).join(',')+'|'+rvAnSigMods(c.modelos)+'|'+rvVerifSig(c.vista.verif); }
+  return c.pranchas.map(p=>(p.cde_documento_id||p.arquivo_hash||p.prancha_id)+(p.cor||'')).join(',')+'|'+rvAnSigMods(c.modelos)+'|'+rvVerifSig(c.vista.verif)+'|'+pr3dSig(c.vista.pr3d); }
 function rvAnSigDe(an){
-  return (an.pranchas||[]).slice().sort((a,b)=>(a.ordem||0)-(b.ordem||0)).map(p=>(p.cde_documento_id||p.arquivo_hash||p.prancha_id)+(p.cor||'')).join(',')+'|'+rvAnSigMods(an.modelos)+'|'+rvAnSigVerifDe(an); }
+  return (an.pranchas||[]).slice().sort((a,b)=>(a.ordem||0)-(b.ordem||0)).map(p=>(p.cde_documento_id||p.arquivo_hash||p.prancha_id)+(p.cor||'')).join(',')+'|'+rvAnSigMods(an.modelos)+'|'+rvAnSigVerifDe(an)+'|'+pr3dSig(an.vista&&an.vista.pr3d); }
 // Análise salva antes do item 117 (sem verif): a configuração atual não a deixa "alterada".
 function rvAnSigVerifDe(an){ const cur=rvVerifColetar(), sv=an.vista&&an.vista.verif; return sv ? rvVerifSig(sv, cur) : rvVerifSig(cur); }
 function rvAnSujo(){
@@ -14034,12 +14052,12 @@ function rvCamadas(){
     const rec=(L.prancha&&L.prancha._nova===false), foco=(FOCO_LI===i);
     const did=L.prancha.cde_documento_id, et=(did&&RV_ETAPA[did])||_etapaDoDoc({codigo:cod});
     const etAnt=et&&rvEhAnt('2d',sig,et);
-    const posOff=(i===0||LOCK_POS);
+    const posOff=(i>0&&LOCK_POS);   // item 206: na base o ⚙ abre girar/opacidade/cor
     h+=`<div class="rvPr sg ${foco?'f':''} ${L.visible?'':'oculta'} ${etAnt?'ant':''}" style="--cor:${L.cor||RV_COR_ORIG}" onclick="rvCamFoco(${i},event)" oncontextmenu="rvCamCtx(event,${i})" title="Clique para pôr esta prancha em foco${nome?' · '+esc(nome):''}">
       <button class="rvOlho ${L.visible?'':'off'}" onclick="event.stopPropagation();rvCamOlho(${i})" title="${L.visible?'Ocultar':'Mostrar'} esta prancha">${L.visible?'👁':'◌'}</button>${rvSgHtml(sig,cod)}<button type="button" class="rvCorB" data-cam="${i}" onclick="rvCamCorAbrir(${i},event)" title="Cor da prancha" aria-label="Escolher a cor da prancha ${esc(sig)}"><span class="bar"></span></button>
       <div class="mid"><div class="t1">${rvLadoTag('2',rvJanDe('2'))}${et?`<span class="rvPrEt ${etAnt?'ant':''}" title="${etAnt?'Etapa anterior — '+esc(rvEtapaAtual('2d',sig))+' é a atual':'Etapa '+esc(et)+(ETAPA_NOME[et]?' · '+ETAPA_NOME[et]:'')}">${esc(et)}</span>`:''}${i===0?'<span class="rvPrBase">BASE</span>':''}${foco?'<span class="rvPrFoco">FOCO</span>':''}</div><span class="cod ${rec?'rec':''}" title="${esc(cod)}${rec?' · reconhecida':''}">${esc(cod)}</span></div>
       <div class="acts" onclick="event.stopPropagation()"><input type="range" min="0.1" max="1" step="0.01" value="${L.opacity}" oninput="camOpac(${i},this.value);this.title='Opacidade '+Math.round(this.value*100)+'%'" title="Opacidade ${Math.round(L.opacity*100)}%">
-        <button class="rvIb" ${posOff?'disabled':''} onclick="abrirPosicao(${i})" title="Posição e escala${i===0?' — a base é a referência':LOCK_POS?' — destrave a posição':''}">⚙</button>
+        <button class="rvIb" ${posOff?'disabled':''} onclick="${i===0?'rvCamWin(0,this)':'abrirPosicao('+i+')'}" title="${i===0?'Girar a prancha, opacidade e cor':'Posição e escala'+(LOCK_POS?' — destrave a posição':'')}">⚙</button>
         ${i>0?`<button class="rvIb del" onclick="camRemover(${i})" title="Remover prancha">✕</button>`:''}</div>
     </div>`;
   });
@@ -14496,6 +14514,8 @@ function _mkSw(m){ const d=m.dados||{}; if(d.sw!=null) return +d.sw; if(m.tipo==
   return m.tipo==='nuvem'?2.2:m.tipo==='chamada'?1.6:2; }
 function _mkLs(d){ return d.ls||(d.tr?'dash':'solid'); }
 function _mkPt(m){ const d=m.dados||{}; return d.pt||({seta:'open',chamada:'dot'})[m.tipo]||'none'; }
+// Item 207: o tipo "que se vê" — seta cuja ponta foi tirada é Linha; linha com ponta é Seta.
+function _mkTp(m){ if(!m) return m; const t=m.tipo; if(t!=='seta'&&t!=='linha') return t; return ['none','dot'].includes(_mkPt(m))?'linha':'seta'; }
 function _mkOp(m){ const d=m.dados||{}; return d.op!=null?+d.op:(m.tipo==='marcador'?.38:1); }
 function _mkDash(ls,w){ const F=n=>n.toFixed(1);
   return ls==='dash'?` stroke-dasharray="${F(w*3.2)} ${F(w*2.2)}"`:ls==='dot'?` stroke-dasharray="0.01 ${F(Math.max(3,w*2.4))}"`:ls==='dashdot'?` stroke-dasharray="${F(w*5)} ${F(Math.max(3,w*2.2))} 0.01 ${F(Math.max(3,w*2.2))}"`:''; }
@@ -14872,7 +14892,7 @@ function mkProp(k,v){
 }
 function mkUsarPadrao(){ const o=mkSelObjs()[0]; if(!o) return; const pad={};
   (MK_SECS[o.tipo]||[]).forEach(s=>(MK_SEC_KEYS[s]||[]).forEach(k=>{ pad[k]=mkVal(o,k); }));
-  MK_PADRAO[o.tipo]=Object.assign({},MK_PADRAO[o.tipo]||{},pad); mkPadSalvar(); rvAviso('As próximas '+(MK_NOME[o.tipo]||o.tipo).toLowerCase()+'s saem com este estilo.'); }
+  MK_PADRAO[o.tipo]=Object.assign({},MK_PADRAO[o.tipo]||{},pad); mkPadSalvar(); rvAviso('As próximas '+(MK_NOME[_mkTp(o)]||o.tipo).toLowerCase()+'s saem com este estilo.'); }
 function mkRegua(){
   let el=$('mkRegua'); const st=$('stage'); if(!st) return;
   const k=mkAlvo()+':'+(APT_EDIT?(APT_EDIT.id||'novo'):''); if(k!==MK_ALVO_K){ MK_ALVO_K=k; MK_SELS.clear(); MK_SEL=null; }
@@ -14896,7 +14916,7 @@ function mkRegua(){
   } else if(MK_SELS.size && pode){
     const objs=mkSelObjs();
     if(objs.length){ const t0=objs[0].tipo, um=objs.length===1, iguais=objs.every(o=>o.tipo===t0);
-      pr=`<div class="mkpHd sel">${_mkIc(iguais?t0:'sel',15)}<b>${um?esc(MK_NOME[t0]||t0):objs.length+' selecionadas'}</b><small>${um?'selecionada':esc([...new Set(objs.map(o=>(MK_NOME[o.tipo]||o.tipo).toLowerCase()))].join(' · '))}</small></div>`+alvoTx
+      pr=`<div class="mkpHd sel">${_mkIc(iguais?t0:'sel',15)}<b>${um?esc(MK_NOME[t0]||t0):objs.length+' selecionadas'}</b><small>${um?'selecionada':esc([...new Set(objs.map(o=>(MK_NOME[_mkTp(o)]||o.tipo).toLowerCase()))].join(' · '))}</small></div>`+alvoTx
         +mkPainelHtml(objs, null)
         +(um&&['texto','chamada','carimbo'].includes(t0)?`<div class="mkpNt" style="padding:0 10px 6px">duplo clique no texto para editar</div>`:'');
       const conv=!apt && mkConvertiveis().length;
@@ -15367,7 +15387,7 @@ function mkLista(){
   const el=$('rvDMk'); const n=$('rvDNMk'); if(n) n.textContent=MARCS.length||'';
   if(!el) return;
   const an=mkAn();
-  if(!MARCS.length){ el.innerHTML=`<div class="mkVz">${_mkIc('nuvem',22)}<b>Nenhuma marcação${an?' nesta análise':''}</b><span>Ligue <b>✎ Marcar</b> na barra da prancha. As marcações ficam guardadas na análise${an?'':' (ao salvá-la)'}.</span><button class="btn-sec" onclick="mkToggle(true)">✎ Marcar</button></div>`; return; }
+  if(!MARCS.length){ el.innerHTML=`<div class="mkVz">${_mkIc('nuvem',22)}<b>Nenhuma marcação${an?' nesta análise':''}</b><span>Ligue <b>✎ Marcar</b> na barra da prancha. As marcações ficam guardadas na análise${an?'':' (ao salvá-la)'}.</span><button class="btn-sec" onclick="mkToggle(true)">✎ Marcar</button></div>`+_mkAntigasHtml(); return; }
   const revDe=m=>{ const L=mkLayer(m.prancha_id); return L&&L.prancha&&(L.prancha._cde_revisao_id||L.prancha.cde_revisao_id)||null; };
   const FIL={ todas:()=>true, minhas:m=>!m.autor||m.autor===USER.id||m._local, nuvens:m=>m.tipo==='nuvem', textos:m=>['texto','chamada','balao','carimbo'].includes(m.tipo), medidas:m=>MED_TIPOS.includes(m.tipo),
     rev:m=>!m.cde_revisao_id || m.cde_revisao_id===revDe(m) };
@@ -15385,19 +15405,31 @@ function mkLista(){
       if(m.tipo==='rastro'){ const ap=APTS.find(a=>a.id===d.apt);
         h+=`<div class="mkIt rs" onclick="mkRastroAbrir('${esc(m.id)}')" title="Abrir o apontamento"><span class="ic" style="color:${ap?corPrio(ap.prioridade):'var(--mut)'}">${_mkIc('rastro',15)}</span><span class="tx"><b><span class="ap-cod">${esc(d.apt||'?')}</span> · ${esc((ap&&ap.titulo)||d.titulo||'')}</b><small>${ap?`<span class="ap-st" style="background:${corStatus(ap.status)}22;color:${corStatus(ap.status)}">${esc(ap.status||'—')}</span>`:'apagado'}${ap&&ap.prazo_min?' · prazo '+esc(ap.prazo_min):''} · ${d.anexo?'anexada':'virou apontamento'} ${dt(m.criado_em)}</small></span>${pode&&!d.anexo&&ap?`<button class="x" title="Desfazer (só se ainda não chegou a ninguém)" onclick="event.stopPropagation();mkDesfazer('${esc(m.id)}')">↶</button>`:''}${pode?`<button class="x" title="Tirar o rastro da análise (o apontamento continua)" onclick="event.stopPropagation();mkApagar('${esc(m.id)}')">✕</button>`:''}</div>`;
         return; }
-      const rot=MED_TIPOS.includes(m.tipo)||MK_SIMB_TIPOS.includes(m.tipo)?_medRot(m):m.tipo==='cota'?((d.metros!=null?d.metros.toFixed(2).replace('.',','):'—')+' m · cota'):m.tipo==='area'?((d.m2!=null?d.m2.toFixed(2).replace('.',','):'—')+' m² · área'):m.tipo==='carimbo'?(d.txt||'Carimbo'):m.tipo==='balao'?(m.numero+' · balão'+(d.preso&&MARCS.some(x=>x.id===d.preso)?' na '+MK_NOME[(MARCS.find(x=>x.id===d.preso)||{}).tipo].toLowerCase():'')):(m.tipo==='imagem'?('Adesivo'+(d.txt?' · '+String(d.txt).split('\n')[0]:'')):['texto','chamada'].includes(m.tipo)?(d.txt||MK_NOME[m.tipo]):MK_NOME[m.tipo]);
-      h+=`<div class="mkIt ${MK_SELS.has(m.id)?'on':''} ${L?'':'fora'}" onclick="if(event.shiftKey){ mkSel('${esc(m.id)}',true); mkRender(); } else mkIr('${esc(m.id)}')" title="${L?'Mostrar na prancha':'Abra esta prancha para ver a marcação'}"><span class="ic" style="color:${d.cor||(m.tipo==='marcador'?'#F1C40F':'#E74C3C')}">${_mkIc(m.tipo,15)}</span><span class="tx"><b>${esc(rot)}</b><small>${esc(m.autor_nome||'')} · ${dt(m.criado_em)}${(m.pg||1)>1?' · pág. '+m.pg:''}${mkAntiga(m)?` · <span class="mkRevTag">${esc(mkRevNome(m.cde_revisao_id))}</span>`:''}</small></span>${pode&&mkAntiga(m)?`<button class="x" title="Trazer para a ${esc(mkRevNome(mkRevAtual(m)))} (revisão atual)" onclick="event.stopPropagation();mkTrazer('${esc(m.id)}')">↥</button>`:''}${pode?`<button class="x" title="Apagar" onclick="event.stopPropagation();mkApagar('${esc(m.id)}')">✕</button>`:''}</div>`; });
+      const rot=MED_TIPOS.includes(m.tipo)||MK_SIMB_TIPOS.includes(m.tipo)?_medRot(m):m.tipo==='cota'?((d.metros!=null?d.metros.toFixed(2).replace('.',','):'—')+' m · cota'):m.tipo==='area'?((d.m2!=null?d.m2.toFixed(2).replace('.',','):'—')+' m² · área'):m.tipo==='carimbo'?(d.txt||'Carimbo'):m.tipo==='balao'?(m.numero+' · balão'+(d.preso&&MARCS.some(x=>x.id===d.preso)?' na '+MK_NOME[(MARCS.find(x=>x.id===d.preso)||{}).tipo].toLowerCase():'')):(m.tipo==='imagem'?('Adesivo'+(d.txt?' · '+String(d.txt).split('\n')[0]:'')):['texto','chamada'].includes(m.tipo)?(d.txt||MK_NOME[_mkTp(m)]):MK_NOME[_mkTp(m)]);
+      h+=`<div class="mkIt ${MK_SELS.has(m.id)?'on':''} ${L?'':'fora'}" onclick="if(event.shiftKey){ mkSel('${esc(m.id)}',true); mkRender(); } else mkIr('${esc(m.id)}')" title="${L?'Mostrar na prancha':'Abra esta prancha para ver a marcação'}"><span class="ic" style="color:${d.cor||(m.tipo==='marcador'?'#F1C40F':'#E74C3C')}">${_mkIc(_mkTp(m),15)}</span><span class="tx"><b>${esc(rot)}</b><small>${esc(m.autor_nome||'')} · ${dt(m.criado_em)}${(m.pg||1)>1?' · pág. '+m.pg:''}${mkAntiga(m)?` · <span class="mkRevTag">${esc(mkRevNome(m.cde_revisao_id))}</span>`:''}</small></span>${pode&&mkAntiga(m)?`<button class="x" title="Trazer para a ${esc(mkRevNome(mkRevAtual(m)))} (revisão atual)" onclick="event.stopPropagation();mkTrazer('${esc(m.id)}')">↥</button>`:''}${pode?`<button class="x" title="Apagar" onclick="event.stopPropagation();mkApagar('${esc(m.id)}')">✕</button>`:''}</div>`; });
   });
-  el.innerHTML=h;
+  el.innerHTML=h+_mkAntigasHtml();
 }
+// Item 208: cotas/áreas da trena antiga ficam na PRANCHA (todas as análises veem). Na lista: identificadas,
+// clicar centraliza, ✕ apaga da prancha, ↥ traz para a análise (viram marcações editáveis).
+function _mkAntigasHtml(){
+  const cs=(TRENA.cotas||[]).map((c,i)=>({c,i,k:'c'})).filter(x=>_medVisivel(x.c)), as=(TRENA.areas||[]).map((c,i)=>({c,i,k:'a'})).filter(x=>_medVisivel(x.c)), L=cs.concat(as);
+  if(!L.length) return '';
+  return `<div class="mkGr" title="Feitas antes das análises: ficam na prancha e aparecem em todas as análises"><span class="ap-cod">Antigas da prancha</span><i>${L.length}</i></div>`
+    +L.map(x=>`<div class="mkIt" onclick="mkAntigaIr('${x.k}',${x.i})" title="Mostrar na prancha"><span class="ic" style="color:${x.c.color||(x.k==='a'?AREA_COLOR:COTA_COLOR)}">${_mkIc(x.k==='a'?'area':'cota',15)}</span><span class="tx"><b>${x.k==='a'?(x.c.m2!=null?x.c.m2.toFixed(2).replace('.',',')+' m²':'—')+' · área':_mkFmtM(x.c.metros)+' · cota'}</b><small>antiga · aparece em todas as análises${(x.c.pg||1)>1?' · pág. '+x.c.pg:''}</small></span>${APP_RO?'':`<button class="x" title="Trazer as antigas para esta análise (passam a ser editáveis)" onclick="event.stopPropagation();trenaTrazerParaAnalise()">↥</button><button class="x" title="Apagar da prancha (some de todas as análises)" onclick="event.stopPropagation();if(confirm('Apagar esta ${x.k==='a'?'área':'cota'} antiga da prancha? Ela some de todas as análises.')){ ${x.k==='a'?'delArea':'delCota'}(${x.i}); mkLista(); }">✕</button>`}</div>`).join('');
+}
+async function mkAntigaIr(k,i){ const c=(k==='a'?TRENA.areas:TRENA.cotas||[])[i]; if(!c) return;
+  if((c.pg||1)!==V.pageNum){ V.pageNum=c.pg||1; try{ F.valido=false; await carregarPagina(); }catch(_){} }
+  const ps=[c.a,c.b].concat(c.pts||[]).filter(Boolean); if(!ps.length) return; const st=$('stage');
+  _vCentrar(ps.reduce((s,p)=>s+p.nx,0)/ps.length, ps.reduce((s,p)=>s+p.ny,0)/ps.length, st.clientWidth, st.clientHeight); updateCss(); scheduleRender(0); try{ renderDrawings(); }catch(_){} }
 function mkOcultar(){ MK_OCULTA=!MK_OCULTA; mkRender(); }
 const MED_TIPOS=['cota','cadeia','area','angulo','contagem','nivel'], MK_SIMB_TIPOS=['corte','vista','eixo','detalhe','norte','revisao'];
 function _medValor(m){ const d=m.dados||{};
   if(m.tipo==='cota'||m.tipo==='cadeia') return _mkFmtM(d.metros,d.un); if(m.tipo==='area') return d.m2!=null?d.m2.toFixed(2).replace('.',',')+' m²':'—';
   if(m.tipo==='angulo') return d.graus!=null?d.graus.toFixed(1).replace('.',',')+'°':'—'; if(m.tipo==='contagem') return (d.pts||[]).length+' un'; if(m.tipo==='nivel') return d.txt||'—'; return ''; }
 function _medRot(m){ const d=m.dados||{};
-  if(MED_TIPOS.includes(m.tipo)) return (d.nome?d.nome+' · ':'')+_medValor(m)+' · '+(m.tipo==='cota'?(d.hv==='h'?'cota horizontal':d.hv==='v'?'cota vertical':'cota'):m.tipo==='cadeia'?(d.pts||[]).length-1+' trechos':(MK_NOME[m.tipo]||m.tipo).toLowerCase());
-  return (MK_NOME[m.tipo]||m.tipo)+(d.txt?' '+d.txt+(d.f?' / '+d.f:''):''); }
+  if(MED_TIPOS.includes(m.tipo)) return (d.nome?d.nome+' · ':'')+_medValor(m)+' · '+(m.tipo==='cota'?(d.hv==='h'?'cota horizontal':d.hv==='v'?'cota vertical':'cota'):m.tipo==='cadeia'?(d.pts||[]).length-1+' trechos':(MK_NOME[_mkTp(m)]||m.tipo).toLowerCase());
+  return (MK_NOME[_mkTp(m)]||m.tipo)+(d.txt?' '+d.txt+(d.f?' / '+d.f:''):''); }
 let MED_SOMA=new Set();
 function medSoma(id){ if(MED_SOMA.has(id)) MED_SOMA.delete(id); else MED_SOMA.add(id); renderCotaPanel(); }
 function medFerr(k){ if(!MK_ON) mkToggle(true); mkUsarIt('m:'+k,'medir'); }
@@ -15406,7 +15438,7 @@ function medPainelHtml(){
   [...MED_SOMA].forEach(id=>{ if(!ms.some(m=>m.id===id)) MED_SOMA.delete(id); });
   let h=`<div class="medSec">Desta análise<i>${ms.length}</i></div>`;
   h+=ms.length?ms.map(m=>{ const d=m.dados||{}, L=mkLayer(m.prancha_id), somavel=['cota','cadeia','area'].includes(m.tipo), cor=d.cor||(m.tipo==='area'?AREA_COLOR:COTA_COLOR);
-      const nm=d.nome||(m.tipo==='cota'?(d.hv==='h'?'Cota horizontal':d.hv==='v'?'Cota vertical':'Cota'):m.tipo==='cadeia'?'Cotas encadeadas · '+((d.pts||[]).length-1)+' trechos':MK_NOME[m.tipo]);
+      const nm=d.nome||(m.tipo==='cota'?(d.hv==='h'?'Cota horizontal':d.hv==='v'?'Cota vertical':'Cota'):m.tipo==='cadeia'?'Cotas encadeadas · '+((d.pts||[]).length-1)+' trechos':MK_NOME[_mkTp(m)]);
       return `<div class="medIt ${MK_SELS.has(m.id)?'on':''}" style="${L?'':'opacity:.55'}" onclick="mkIr('${esc(m.id)}')" title="${L?'Mostrar e editar na prancha':'Abra a prancha desta medida'}">`
         +(somavel?`<input type="checkbox" ${MED_SOMA.has(m.id)?'checked':''} title="Somar" onclick="event.stopPropagation();medSoma('${esc(m.id)}')">`:'<span style="width:13px"></span>')
         +`<span style="color:${cor};display:flex">${_mkIc(m.tipo==='cota'&&d.hv?'hv':m.tipo,15)}</span><span class="tx"><b>${esc(nm)}</b><small>${esc(m.autor_nome||'')}${m.criado_em?' · '+dt(m.criado_em):''}</small></span><span class="v">${esc(_medValor(m))}</span>`
@@ -15984,7 +16016,7 @@ async function mkPdfGerar(o){
         const val=m.tipo==='cota'&&d.metros!=null?d.metros.toFixed(2).replace('.',',')+' m':m.tipo==='area'&&d.m2!=null?d.m2.toFixed(2).replace('.',',')+' m²':(d.txt||'');
         if(i%2){ cor(C.zeb,'f'); pdf.rect(mg,y-3.4,PW()-2*mg,5,'F'); }
         fonte(0,0,7); cor(C.mid); pdf.text(String(i+1),col[0]+.6,y);
-        cor(C.ink); pdf.text((MK_NOME[m.tipo]||m.tipo)+(m.tipo==='balao'&&m.numero?' '+m.numero:''),col[1]+.6,y);
+        cor(C.ink); pdf.text((MK_NOME[_mkTp(m)]||m.tipo)+(m.tipo==='balao'&&m.numero?' '+m.numero:''),col[1]+.6,y);
         const vs=[{t:val||'—',m:m.tipo==='cota'||m.tipo==='area'}]; if(mkAntiga(m)) vs.push({t:' '},{t:mkRevNome(m.cde_revisao_id),rv:1,c:C.rvAnt});
         segs(col[2]+.6,y,vs,col[3]-col[2]-2,7);
         fonte(1,1,6.6); cor(C.navy); pdf.text(corta(L?codL(L):'—',col[4]-col[3]-1.5),col[3]+.6,y);
