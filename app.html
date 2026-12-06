@@ -8193,12 +8193,16 @@ function pr3dTorreIt(cod){ const l=TORRE.por.get(cod)||[]; return l[Math.min(TOR
 async function pr3dTorreAbrir(cod, k){
   cod=String(cod||'').toUpperCase(); if(k!=null) TORRE.esc[cod]=+k;
   const it=pr3dTorreIt(cod); if(!it || !F3D) return;
-  if(!it.pid){ rvAviso('Esta prancha ainda não foi aberta no App: abra no 2D uma vez para registrá-la.'); return; }
   TORRE.sel=cod; PR3D.msg='Baixando '+it.doc.c+' do CDE…'; PR3D.carregando=true; pr3dRender(); pr3dTorreIcones();
   try{
     if(!PR3D.src || TORRE.srcDoc!==it.doc.id){   // andar tipo: a mesma folha serve a todos os membros
-      const { doc, rev, arq, pdf }=await _cdePreparar(it.doc.id, null), { buf }=await pdf;
+      const { doc, rev, arq, pdf }=await _cdePreparar(it.doc.id, null), { buf, hash }=await pdf;
       const pdoc=await pdfjsLib.getDocument({ data:buf.slice(0) }).promise, page=await pdoc.getPage(1);
+      if(!it.pid){   // item 222: nunca aberta no App — registra agora, como o 2D faz ao abrir do CDE
+        const pr=await registrarPranchaDb(arq.nome, hash, pdoc, page, { cde_documento_id:it.doc.id, cde_disciplina:doc.disciplina||null });
+        if(!pr || !pr.id){ try{ pdoc.destroy(); }catch(_){} throw new Error('sem permissão para registrar a prancha no App'); }
+        it.pid=pr.id; try{ if(IC && IC.prDe) { IC.prDe.set(it.doc.id, pr.id); IC.docDe&&IC.docDe.set(pr.id, it.doc.id); } }catch(_){}
+      }
       let m=null; try{ const { data:ce }=await sb.from('camadas_estado_auria').select('trena_json').eq('empreendimento_id',EMP.id).eq('prancha_id',it.pid).maybeSingle(); m=ce&&ce.trena_json&&+ce.trena_json.m_por_pt||null; }catch(_){}
       if(PR3D.src && PR3D.src.pdoc){ try{ PR3D.src.pdoc.destroy(); }catch(_){} }
       PR3D.src={ pdoc, page, m, prancha:{ id:it.pid, cde_documento_id:it.doc.id, codigo:doc.codigo+(rev.revisao?' · '+rev.revisao:''), disciplina:doc.disciplina||TORRE.disc, arquivo_nome:arq.nome, _cde_revisao_id:rev.id } };
