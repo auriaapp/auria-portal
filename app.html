@@ -6915,6 +6915,7 @@ function f3dRenderPins(E, svg){
       out+=pinSvg(p.x,p.y,APT_EDIT,true);
     });
   }
+  if(E===F3D && typeof pr3dPins2D==='function') out+=pr3dPins2D(E, svg, editId);   // item 217
   svg.innerHTML=out;
 }
 // Hit-test do pin por proximidade (o clique vem no espaço do canvas, os
@@ -8034,6 +8035,29 @@ function pr3dMarca3D(p, t){
 }
 function pr3dMarcasLimpar(){ PR3D_MK.forEach(m=>m.el.remove()); PR3D_MK=[]; }
 
+// Item 217: pins 2D dos apontamentos da prancha que está no 3D, em cima da folha (mesmo pino do 2D;
+// o clique abre o mesmo balão — entram no _pinHits). Só os gravados no referencial desta prancha.
+function pr3dPins2D(E, svg, editId){
+  if(!PR3D.on || !PR3D.folha || PR3D.vis===false || !PR3D.ysPlano || !PR3D.ysPlano.length) return '';
+  const P=_P3(); if(!P || !P.id) return '';
+  const pid=P.id, pg=PR3D.src ? 1 : ((typeof V!=='undefined'&&V.pageNum)||1), { w, h, R }=PR3D.folha, T=pr3dT(), [bx,by,bz]=B3.origemProjeto(E);
+  const yp=PR3D.modo==='piso' ? (pr3dYProj()??PR3D.ysPlano[0])+0.006 : PR3D.ysPlano[0];
+  let out='';
+  APTS.forEach((a,ai)=>{
+    if(a.id===editId) return;
+    (a.pontos_json||[]).forEach(pt=>{
+      if(!pt || pt.k3d || (pt.pg||1)!==pg) return;
+      const pp=pt.pid||a.prancha_id; if(pp!==pid) return;
+      if(pt.pid && pt.pid!==a.prancha_id && pt.ref!=='p') return;   // gravado no referencial de outra base: fica de fora
+      const u=pt.nx*w, v=pt.ny*h; if(u<R[0]||u>R[2]||v<R[1]||v>R[3]) return;
+      const [x,z]=pr3dW(T,u,v), q=f3dWorldToScreen(E, x+bx, yp+by, z+bz); if(!q) return;
+      if(q.x<-40||q.y<-40||q.x>svg.clientWidth+40||q.y>svg.clientHeight+40) return;
+      E._pinHits.push({ ai, cx:q.x, cy:q.y-30, ty:q.y });
+      out+=pinSvg(q.x,q.y,a,false);
+    });
+  });
+  return out;
+}
 // ── Painel (popover do botão) ──────────────────────────────────────────────
 function pr3dRender(){
   const pop=$('pr3dPop'), bt=$('f3dBtnPr'); if(!pop) return;
