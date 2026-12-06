@@ -2139,6 +2139,7 @@ body.app-pj.pj-cria #btnNota,body:not(.app-pj):not(.app-ro) #btnNota{display:inl
         <button class="colSeta" onclick="toggleSideRight()" title="Abrir a coluna  ( ] )"><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.4 4.6 7 10l5.4 5.4"/></svg></button>
         <button class="sr-ic" style="background:#1A6B4A" onclick="abrirAgenda()" title="Agenda">📅</button>
         <button class="sr-ic" style="background:#6C3483" onclick="abrirKanban()" title="Kanban">📋</button>
+        <button class="sr-ic" style="background:#1E3A5F;color:#fff" onclick="abrirDiario()" title="Diário do Projeto (abre em outra aba)"><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.8h9.2a1.3 1.3 0 0 1 1.3 1.3v12.4H6.2A1.7 1.7 0 0 1 4.5 14.8V3.3"/><path d="M4.5 14.8a1.7 1.7 0 0 1 1.7-1.7h9.3M8 6.2h4.6M8 9h4.6"/></svg></button>
         <button class="sr-ic" style="background:#1A5276" onclick="abrirMensagens()" title="Mensagens">✉</button>
         <button class="sr-ic" style="background:#117A65" onclick="abrirCronograma()" title="Cronograma">🗓</button>
         <button class="sr-ic" style="background:#7D6608" onclick="abrirBI()" title="BI · Indicadores">📊</button>
@@ -2434,6 +2435,7 @@ async function boot(){
     f3dModo(true).catch(e=>console.warn('3D ao lado:',e));
   }else if(_cdeBim && EMP){
     f3dModo(true, _cdeBim.split(',').map(s=>s.trim()).filter(Boolean))
+      .then(()=>{ if(_apt) focarApontamento(_apt); })
       .catch(e=>alert('Erro ao abrir o modelo do CDE: '+(e.message||e)));
   }else if(_cdeMulti && EMP){
     const ids=_cdeMulti.split(',').map(s=>s.trim()).filter(Boolean);
@@ -2442,6 +2444,9 @@ async function boot(){
     abrirDoCDE(_cdeDoc, _cdeRev)
       .then(()=>{ if(_apt) focarApontamento(_apt); })
       .catch(e=>alert('Erro ao abrir do CDE: '+(e.message||e)));
+  }else if(_qs.get('diario_exp') && EMP){
+    // Exportar registro do Diário com o App fechado: o Diário abre este link.
+    diarioExpDoLink(_qs.get('diario_exp'), _qs.get('diario_modo'), _qs.get('diario_doc'));
   }else if(_apt && EMP){
     // Link direto p/ apontamento (busca do painel, BCF/Excel): sem prancha.
     focarApontamento(_apt);
@@ -2496,7 +2501,7 @@ var APP_PJ=false, PJ_MARCAS={}, PJ_FILT='todos';
 const PJ_FERR=new Set(['zoomStep','fitPage','mudarPagina','toggleVerPins','toggleCota','rvDividir','rvImaToggle','split2dToggle','f3dSplitToggle','f3dModo','abrirSeletorCDE',
   'bimFloorsToggle','f3dEnquadrar','f3dTool','f3dMedirModo','f3dMedirLupa','f3dCotasToggle','f3dMedirLimpar','f3dHachuraToggle','f3dXrayToggle','f3dXraySetProf','f3dCfgToggle','f3dResetCfg','f3dSetFundo',
   'f3dCorteInverter','f3dCorteRemover','f3dBarraRecolher','toggleSideRight','ativarApontar','ativarNota','rvJanFecharDe','rvJanFechar']);
-const PJ_BLOQ=['toggleIA','toggleIaRegiao','iaAnalisar','iaEnviar','rvRevisaoBarra','rvToggle','abrirKanban','abrirAgenda','abrirCronograma','abrirBI','abrirBiblioteca','abrirMensagens','runCmd','expMenu','fAiMontar'];
+const PJ_BLOQ=['toggleIA','toggleIaRegiao','iaAnalisar','iaEnviar','rvRevisaoBarra','rvToggle','abrirKanban','abrirAgenda','abrirCronograma','abrirBI','abrirBiblioteca','abrirMensagens','abrirDiario','runCmd','expMenu','fAiMontar'];
 function pjFiltrarBarras(){
   document.querySelectorAll('.toolbar button,#bimHead button,.sr-icons button').forEach(b=>{
     if(b.classList.contains('rvDIc') || b.closest('#rvLayout')) return;
@@ -4706,7 +4711,7 @@ function ativarApontar(lado){
   if(APP_RO && !pjPodeCriar(F3D_MODO && lado!=='2d' ? 'bim' : '2d')){ roAviso(); return; }
   if(F3D_MODO && lado!=='2d'){ f3dApontarToggle(); return; }
   APONTAR=!APONTAR;
-  if(!APONTAR) PJ_NOTA=false;
+  if(!APONTAR){ PJ_NOTA=false; DIARIO_PEND=null; }
   $(lado==='2d'?'btn2Apontar':'btnApontar').classList.toggle('on', APONTAR);
   $('stage').classList.toggle('modo-pin', APONTAR||PIN_EDIT);
   $('modoHint').textContent = APONTAR ? 'clique na prancha para criar o apontamento' : '';
@@ -6553,6 +6558,7 @@ function runCmd(token){
   if(token==='/cronograma'){ abrirCronograma(); return; }
   if(token==='/agenda'){ abrirAgenda(); return; }
   if(token==='/kanban'){ abrirKanban(); return; }
+  if(token==='/diario'){ abrirDiario(); return; }
   if(token==='/mensagens'){ abrirMensagens(); return; }
   if(token==='/bi'||token==='/apontamentos'){ abrirBI(); return; }
   const c=CMDS.find(x=>x[0]===token);
@@ -6589,6 +6595,85 @@ function abrirKanban(){
   $('painelFrame').src='kanban.html';
   $('painelModal').style.display='flex';
 }
+// ═══ Diário do Projeto (diario.html) ═══════════════════════════════════════
+//  Página própria, em OUTRA ABA, ligada a esta: o App se chama 'auria_app';
+//  o Diário faz window.open('', 'auria_app') (traz esta aba para a frente sem
+//  recarregar) e manda a ordem por postMessage — abrir apontamento com a
+//  prancha/modelo dele, abrir prancha, exportar registro como apontamento.
+//  Se esta aba não existe, o Diário abre app.html com os parâmetros na URL.
+let DIARIO_PEND=null;   // registro a aplicar no próximo apontamento criado na prancha
+if(!EMBED){ try{ window.name='auria_app'; }catch(_){} }
+function abrirDiario(){
+  if(!EMP){ alert('Selecione um empreendimento.'); return; }
+  const w=window.open('diario.html?emp='+encodeURIComponent(EMP.id), 'auria_diario');
+  try{ w&&w.focus(); }catch(_){}
+}
+function diarioAplicar(a, r){
+  const disc=r.disciplina ? discCodLocal(r.disciplina) : '';
+  if(disc && disc!==a.disciplina){
+    const g=proximoId(disc); a.id=g.id; a.id_num=g.num; a.disciplina=disc;
+    a.participantes={ [disc]:{ nivel:'Pendência', emails:fornEmails_(disc,'2d'), prazo:'', conclusao:'' } };
+    a.log_json=[{ data:hojeBr(), texto:'Apontamento '+g.id+' criado por '+USER.nome+' — Disciplina: '+disc+'.', tipo:'sistema' }];
+  }
+  a.titulo=r.titulo||'';
+  a.descricao=(r.texto ? r.texto+'\n\n' : '')+'Origem: registro '+r.codigo+' do Diário do Projeto.';
+  const prazo=r.prazo ? isoToBr(r.prazo) : '';
+  if(prazo) Object.values(a.participantes||{}).forEach(p=>{ if(!p.prazo) p.prazo=prazo; });
+  a.log_json=(a.log_json||[]).concat([{ data:hojeBr(), texto:'Criado a partir do registro '+r.codigo+' do Diário do Projeto.', tipo:'sistema' }]);
+  a._diario={ id:r.id, codigo:r.codigo };
+}
+function diarioNovoSemLocal(r){
+  if(APP_RO){ roAviso(); return; }
+  const disc=(r.disciplina && discCodLocal(r.disciplina)) || discAtiva() || discsEd()[0] || 'GER';
+  const g=proximoId(disc);
+  APT_EDIT={
+    id:g.id, id_num:g.num, titulo:'', descricao:'', tipo:'', prioridade:'',
+    disciplina:disc, status:'Em aberto', visibilidade:'Projeto', data_criacao:hojeBr(),
+    participantes:{ [disc]:{ nivel:'Pendência', emails:fornEmails_(disc,'2d'), prazo:'', conclusao:'' } },
+    log_json:[{ data:hojeBr(), texto:'Apontamento '+g.id+' criado por '+USER.nome+' — Disciplina: '+disc+'. Sem localização na prancha.', tipo:'sistema' }],
+    pontos_json:[], drawings_json:[], prancha_id:null, cde_revisao_id:null, _novo:true, _semLocal:true
+  };
+  diarioAplicar(APT_EDIT, Object.assign({}, r, { disciplina:disc }));
+  APT_IMGS=[];
+  abrirEditor();
+}
+async function diarioExportar(r, modo, doc, rev){
+  if(APP_RO){ roAviso(); return; }
+  try{ await carregarApts(); }catch(_){}   // proximoId conta pela lista carregada
+  if(modo==='sem'){ diarioNovoSemLocal(r); return; }
+  if(doc) await abrirDoCDE(doc, rev||null);
+  DIARIO_PEND=r;
+  if(!APONTAR) ativarApontar('2d');
+  DIARIO_PEND=r;   // ativarApontar desligado→ligado não limpa; garante
+  if(!LAYERS.length) alert('Abra a prancha onde o apontamento deve ficar e clique nela. Ele virá preenchido com o '+r.codigo+'.');
+  else rvAviso('Clique na prancha para posicionar o apontamento do '+r.codigo+'.');
+}
+async function diarioExpDoLink(id, modo, doc){
+  try{
+    const { data, error }=await sb.from('diario_item_auria').select('id,codigo,titulo,texto,disciplinas,prazo').eq('id',id).maybeSingle();
+    if(error||!data) throw (error||new Error('registro não encontrado'));
+    const disc=(data.disciplinas||[]).find(d=>d!=='GER')||'';
+    await diarioExportar({ id:data.id, codigo:data.codigo, titulo:data.titulo, texto:data.texto, disciplina:disc, prazo:data.prazo||'' }, modo||'agora', doc||null, null);
+  }catch(e){ alert('Diário: '+(e.message||e)); }
+}
+window.addEventListener('message', async function(e){
+  const d=e.data; if(!d || d.tipo!=='auria_diario' || e.origin!==location.origin || EMBED) return;
+  try{
+    if(d.emp && (!EMP || EMP.id!==d.emp)){
+      if(!(EMPS||[]).some(x=>x.id===d.emp)){ alert('Este empreendimento não está disponível no App para você.'); return; }
+      $('selEmp').value=d.emp; trocarEmp();
+    }
+    if(d.acao==='apt'){
+      if(d.arqs && d.arqs.length) await f3dModo(true, d.arqs);
+      else if(d.doc) await abrirDoCDE(d.doc, d.rev||null);
+      focarApontamento(d.apt);
+    } else if(d.acao==='doc'){
+      await abrirDoCDE(d.doc, d.rev||null);
+    } else if(d.acao==='exportar'){
+      await diarioExportar(d.reg, d.modo, d.doc, d.rev);
+    }
+  }catch(err){ alert('Diário: '+(err.message||err)); }
+});
 // Mensagens: página própria (mensagens.html) — central de mensagens do desktop.
 function abrirMensagens(){
   window._painelURL='mensagens.html';
@@ -6660,7 +6745,7 @@ function renderSideRight(){
   el.innerHTML=counts
     +'<div style="font-size:10px;color:var(--mut);font-weight:800;letter-spacing:.03em;margin-top:6px;text-transform:uppercase">'+new Date().toLocaleDateString('pt-BR',{month:'long',year:'numeric'})+'</div>'+_sideCalendar()
     +'<div style="font-size:10px;color:var(--mut);font-weight:800;letter-spacing:.03em;margin-top:6px">PRÓXIMOS PRAZOS</div>'+_sideProximos()
-    +'<div style="margin-top:6px">'+[['calendario','Agenda','abrirAgenda','Agenda'],['kanban','Kanban','abrirKanban','Kanban'],['carta','Mensagens','abrirMensagens','Mensagens'],['gantt','Cronograma','abrirCronograma','Cronograma'],['grafico','Indicadores','abrirBI','BI · Indicadores'],['livros','Biblioteca','abrirBiblioteca','Biblioteca normativa']]
+    +'<div style="margin-top:6px">'+[['calendario','Agenda','abrirAgenda','Agenda'],['kanban','Kanban','abrirKanban','Kanban'],['carta','Mensagens','abrirMensagens','Mensagens'],['gantt','Cronograma','abrirCronograma','Cronograma'],['grafico','Indicadores','abrirBI','BI · Indicadores'],['livros','Biblioteca','abrirBiblioteca','Biblioteca normativa'],['lista','Diário','abrirDiario','Diário do Projeto (abre em outra aba)']]
       .map(x=>'<button class="sr-btn srAt" title="'+x[3]+'" onclick="'+x[2]+'()">'+_icH(x[0],17)+'<span class="srTx">'+x[1]+'</span></button>').join('')+'</div>';
 }
 
@@ -10985,6 +11070,7 @@ function novoApontamento(nx,ny){
   if(PJ_NOTA){ if(APP_PJ) pjNotaAjustar(APT_EDIT); else notaCoordAjustar(APT_EDIT); PJ_NOTA=false; }
   APT_IMGS=[];
   const pic=capturarPrintLocal(nx,ny); if(pic) APT_IMGS.push({data:pic});   // print automático do local
+  if(DIARIO_PEND){ diarioAplicar(APT_EDIT, DIARIO_PEND); DIARIO_PEND=null; }   // exportado do Diário do Projeto
   abrirEditor();
 }
 // Celular: qual das 3 telas está à mostra (menu | prancha | resumo).
@@ -11900,7 +11986,7 @@ async function salvarApt(){
       // prancha alheia no apontamento.
       prancha_nome: (a.dimensao==='bim')
         ? (a._modeloNome||'')
-        : ((PRANCHA&&(PRANCHA.codigo||PRANCHA.arquivo_nome))||''),
+        : (a._semLocal ? '' : ((PRANCHA&&(PRANCHA.codigo||PRANCHA.arquivo_nome))||'')),
       obs_coord:(a.log_json||[]).filter(e=>e.tipo!=='sistema'),
       status:a.status, prioridade:a.prioridade, visibilidade:a.visibilidade||'Projeto', cobranca_pausada:!!a.cobranca_pausada,
       etapa:a.etapa||'', local_txt:a.local_txt||'', data_criacao:a.data_criacao||hojeBr(),
@@ -11941,6 +12027,8 @@ async function salvarApt(){
       }
     }
     if(error) throw error;
+    // Exportado do Diário do Projeto: liga o registro ao apontamento salvo.
+    if(a._diario && a._novo){ try{ const rv=await sb.rpc('diario_vincular_apt',{ p_item:a._diario.id, p_apt:a.id }); if(rv.error) console.warn('diário:',rv.error); }catch(_){} }
     const _vAb=(antes.status!=='Resolvido' && a.status==='Resolvido') ? _vincAbertos(a) : [];   // 113 F4
     fecharApt();
     await carregarApts(); peerCall('__peerRecarregar');
