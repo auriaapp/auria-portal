@@ -121,6 +121,20 @@
   .grp.on{border-color:var(--lar);background:var(--larT)}
   .grp b{display:block;color:var(--txt);font-weight:600;font-size:12px}
   .grp i{display:block;font-style:normal;color:#94a3b8;font-size:11px;margin-top:2px}
+  /* visão sobreposta (item 232): Sobreposta | Só o grupo + camadas clicáveis */
+  .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{flex:1;background:var(--bg2);border:none;color:#cbd5e1;font:inherit;font-size:12px;padding:5px 6px;cursor:pointer}
+  .seg button+button{border-left:1px solid var(--line)}
+  .seg button.on{background:var(--larT);color:var(--lar);font-weight:700}
+  .cam{display:grid;grid-template-columns:16px 1fr auto;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);margin-top:5px;cursor:pointer;user-select:none}
+  .cam:hover{border-color:#41557d}
+  .cam .sw{width:14px;height:14px;border-radius:3px}
+  .cam b{color:var(--txt);font-weight:600;font-size:12px} .cam small{display:block;font-size:10.5px;color:var(--mut)}
+  .cam .q{font-family:var(--mono);color:var(--txt);font-weight:700}
+  .cam.off{opacity:.42} .cam.off .sw{background:transparent!important;outline:1px dashed #5b6b8c}
+  .opa{display:flex;align-items:center;gap:7px;margin:6px 2px 0 24px;font-size:11px}
+  .opa input{flex:1;accent-color:var(--lar)}
+  .opa span{font-family:var(--mono);color:var(--txt);width:36px;text-align:right}
   .leg{display:flex;gap:10px;flex-wrap:wrap;font-size:10.5px;color:var(--mut);margin-top:8px}
   .leg span{display:inline-flex;align-items:center;gap:5px} .leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
 
@@ -164,7 +178,7 @@ const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsI
 const sb = window.supabase.createClient(SUPA_URL, SUPA_KEY);
 </script>
 <script type="module">
-const B3 = await import('./bim3d.js?v=2026-12-07b');
+const B3 = await import('./bim3d.js?v=2026-12-07e');
 const $ = (id)=>document.getElementById(id);
 const esc = (s)=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -422,7 +436,7 @@ window.modo = function(m){
   $('btMarco').classList.toggle('on', m==='marco'); $('btCmp').classList.toggle('on', m==='comparar');
   $('pnMarco').style.display = m==='marco' ? '' : 'none';
   $('pnCmp').style.display   = m==='comparar' ? '' : 'none';
-  if(m==='comparar'){ limparMarcos(); semPrevia(); painelCmp(); if(CMP.revs==null) cmpCarregarRevs(); }
+  if(m==='comparar'){ limparMarcos(); semPrevia(); painelCmp(); if(CMP.revs==null) cmpCarregarRevs(); else if(CMP.res){ if(!['sob','ant','atu'].includes(CMP.visao)) CMP.visao='sob'; painelCmp(); cmpAplicar(); } }
   else { cmpVerTudo(true); aplicarPrevia(); painelMarco(); }
 };
 // O comparar olha o arquivo COMO ESTÁ: a prévia do marco sai enquanto ele estiver aberto.
@@ -435,7 +449,8 @@ function semPrevia(){
 // ── COMPARAR REVISÕES ─────────────────────────────────────────────────────
 // Mesmo motor do App (bim3d.compararRevisoes / mostrarGrupoRev — base única): aqui só
 // a tela, com espaço para a lista inteira, filtros e o relatório em CSV.
-const CMP = { revs:null, ant:null, tol:1, props:false, comp:false, res:null, tipo:'', pav:'', sel:-1, rodando:false };
+const CMP = { revs:null, ant:null, tol:1, props:false, comp:false, res:null, tipo:'', pav:'', sel:-1, rodando:false,
+  visao:'sob', cam:{ mud:true, nov:true, rem:true, igu:true }, transp:false, opa:22 };   // iguais: cinza sólido; transparência só se pedir (pesa no Fragments)   // visao: 'sob' sobreposta · 'ant'/'atu' revisão inteira · 'grp' só o grupo · '' modelo normal
 const TIPO_IC = { novo:['＋','novo'], removido:['−','removido'], deslocado:['~','mud'], modificado:['~','mud'], props:['~','mud'] };
 async function cmpCarregarRevs(){
   CMP.revs='…'; painelCmp();
@@ -482,6 +497,23 @@ window.painelCmp = function(){
       </div>`:''}
       ${R.porPosicao?`<div class="nota">${R.casados?`O identificador (GlobalId) mudou entre as revisões: ${R.casados} peças casadas pela posição (mesma classe e mesma caixa).`:'Nenhuma peça casou, nem pelo GlobalId nem pela posição: as revisões parecem exportadas de jeitos diferentes.'}</div>`:''}
     </div>
+    <div class="sc">
+      <div class="lb">Visão</div>
+      <div class="seg"><button class="${CMP.visao==='sob'?'on':''}" onclick="cmpSobreposto()" title="As duas revisões juntas, cada peça com a cor do que aconteceu com ela">Sobreposta</button><button class="${CMP.visao==='grp'?'on':''}" onclick="cmpSoGrupo()" title="Só as peças de um grupo da lista">Só o grupo</button></div>
+      <div style="display:flex;align-items:center;gap:6px;margin-top:6px">
+        <span style="font-size:11px;white-space:nowrap">Revisão inteira</span>
+        <div class="seg" style="flex:1"><button class="${CMP.visao==='ant'?'on':''}" onclick="cmpInteira('ant')" title="A ${esc(R.de)} completa, cores normais">${esc(R.de)}</button><button class="${CMP.visao==='atu'?'on':''}" onclick="cmpInteira('atu')" title="A ${esc(R.para)} completa, cores normais">${esc(R.para)}</button></div>
+        <button class="bt" onclick="cmpAlternar()" title="Alterna entre as duas revisões sem mexer na câmera (tecla A)">⇆ A</button>
+      </div>
+      ${(CMP.visao==='ant'||CMP.visao==='atu')?`<div class="nota">Mostrando a <b style="color:var(--txt)">${esc(CMP.visao==='ant'?R.de:R.para)}</b> inteira, com as cores do modelo. Aperte <b style="color:var(--txt)">A</b> para alternar com a ${esc(CMP.visao==='ant'?R.para:R.de)} no mesmo ponto de vista.</div>`:''}
+      ${CMP.visao==='sob'?`<div class="lb" style="margin-top:10px">Camadas <span>clique p/ ligar/desligar</span></div>
+        ${cmpCam('mud','#E8960A','Mudou','âmbar = agora · cinza = posição antiga', n('mud')+(R.props?R.nProp:0))}
+        ${cmpCam('nov','#34D399','Novas','só na '+esc(R.para), R.nNovo)}
+        ${cmpCam('rem','rgba(231,76,60,.7)','Removidas','só na '+esc(R.de)+' (translúcidas)', R.nRem)}
+        ${cmpCam('igu', CMP.transp?'rgba(175,192,221,.55)':'#7E8AA0','Iguais','referência', R.nIgual)}
+        ${CMP.cam.igu?`<label class="ck" style="margin:6px 0 0 24px;font-size:11px" title="Deixa as iguais translúcidas — fica mais pesado em modelo grande"><input type="checkbox" ${CMP.transp?'checked':''} onchange="cmpTransp(this.checked)"> Transparente <span style="color:var(--mut)">(mais pesado)</span></label>`:''}
+        ${CMP.cam.igu&&CMP.transp?`<div class="opa">transparência <input type="range" min="5" max="100" value="${CMP.opa}" oninput="this.nextElementSibling.textContent=this.value+'%'" onchange="cmpOpa(this.value)"><span>${CMP.opa}%</span></div>`:''}`:''}
+    </div>
     <div class="sc" style="border-bottom:none">
       <div class="lb">Mudanças <span>${fs.length} de ${R.grupos.length} grupos</span></div>
       <div style="display:flex;gap:6px;align-items:center">
@@ -492,7 +524,7 @@ window.painelCmp = function(){
       ${fs.length?fs.map(({g,i})=>{ const ic=TIPO_IC[g.tipo]||['~','mud'];
         return `<div class="grp ${CMP.sel===i?'on':''}" onclick="cmpMostrar(${i})"><span class="ic ${ic[1]}">${ic[0]}</span><div><b>${esc(g.titulo)}</b><i>${esc([g.pav||'sem pavimento', g.detalhe].filter(Boolean).join(' · '))}</i></div></div>`; }).join('')
         : `<div class="vazio" style="margin-top:8px">${R.grupos.length?'Nada com esse filtro.':'Nenhuma diferença: as duas revisões têm as mesmas peças, na mesma posição.'}</div>`}
-      <div class="leg"><span><i style="background:#34D399"></i>nova</span><span><i style="background:rgba(231,76,60,.6)"></i>removida (da ${esc(R.de)})</span><span><i style="background:#E8960A"></i>mudou</span><span><i style="background:#CBD5E1;opacity:.6"></i>posição antiga</span></div>
+      ${CMP.visao==='sob'?'':`<div class="leg"><span><i style="background:#34D399"></i>nova</span><span><i style="background:rgba(231,76,60,.6)"></i>removida (da ${esc(R.de)})</span><span><i style="background:#E8960A"></i>mudou</span><span><i style="background:#CBD5E1;opacity:.6"></i>posição antiga</span></div>`}
     </div>`;
   }
   $('pnCmp').innerHTML=`
@@ -504,9 +536,41 @@ window.painelCmp = function(){
       <div class="pills"><button class="pill on" title="Sempre: peças novas, removidas e com geometria mudada">Geometria</button><button class="pill ${CMP.props?'on':''}" onclick="CMP_set('props',${!CMP.props})" title="Lê as propriedades (Psets) das duas revisões — mais lento em modelo grande">Propriedades</button>
         <span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px">tolerância <input class="num" type="number" min="0" max="50" step="0.5" value="${CMP.tol}" onchange="CMP_set('tol',Math.max(0,+this.value||0))"> cm</span></div>
       <div class="acoes"><button class="bt p" onclick="cmpRodar()" ${(!lista.length||CMP.rodando)?'disabled':''}>${CMP.rodando?'Comparando…':(R?'Comparar de novo':'Comparar')}</button></div>
-      <div class="nota">Peças casadas pelo identificador do IFC (GlobalId); se ele mudou entre as revisões, pela posição. Clique num grupo para ver só aquelas peças: a revisão antiga aparece como fantasma.</div>
+      <div class="nota">Peças casadas pelo identificador do IFC (GlobalId); se ele mudou entre as revisões, pela posição. O resultado abre com as duas revisões sobrepostas; clique num grupo para ver só aquelas peças.</div>
     </div>${corpo}`;
 };
+function cmpCam(k, cor, rot, sub, q){
+  return `<div class="cam ${CMP.cam[k]?'':'off'}" onclick="cmpCamTroca('${k}')"><span class="sw" style="background:${cor}"></span><div><b>${rot}</b><small>${sub}</small></div><span class="q">${Number(q||0).toLocaleString('pt-BR')}</span></div>`; }
+// Uma de cada vez: cliques seguidos nas camadas rodavam juntos e um desfazia o outro.
+// Enquanto uma roda, a próxima só marca "de novo" e sai com o estado mais recente.
+let _sobRodando=null, _sobDeNovo=false;
+function cmpAplicar(enq){
+  if(_sobRodando){ _sobDeNovo=true; return _sobRodando; }
+  _sobRodando=(async()=>{
+    do{ _sobDeNovo=false; const v=CMP.visao;
+      try{
+        if(v==='sob') await B3.mostrarSobreposto(ED.V, 0, { tipos:{ ...CMP.cam }, opaIguais:CMP.transp?CMP.opa/100:1 });
+        else if(v==='ant'||v==='atu') await B3.mostrarRevisaoInteira(ED.V, 0, v==='ant'?'antiga':'atual');
+      }catch(e){ dica('Não mostrou: '+(e.message||e)); }
+    } while(_sobDeNovo);
+    if(enq) try{ B3.enquadrar(ED.V); }catch(_){}
+  })().finally(()=>{ _sobRodando=null; });
+  return _sobRodando;
+}
+window.cmpSobreposto = function(enq){
+  if(!CMP.res||!ED.V) return; CMP.visao='sob'; CMP.sel=-1; painelCmp(); return cmpAplicar(enq);
+};
+// Uma revisão inteira, cores normais, câmera parada: alternar = "piscar" uma sobre a outra.
+window.cmpInteira = function(q){
+  if(!CMP.res||!ED.V) return; CMP.visao=q; CMP.sel=-1; painelCmp();
+  dica((q==='ant'?CMP.res.de:CMP.res.para)+' inteira — tecla A alterna com a '+(q==='ant'?CMP.res.para:CMP.res.de)+'.', 2500);
+  return cmpAplicar();
+};
+window.cmpAlternar = function(){ return cmpInteira(CMP.visao==='ant'?'atu':'ant'); };
+window.cmpSoGrupo = function(){ const f=cmpFiltrados(); if(f.length) return cmpMostrar(f[0].i); dica('Nenhum grupo na lista.'); };
+window.cmpCamTroca = function(k){ CMP.cam[k]=!CMP.cam[k]; return cmpSobreposto(); };
+window.cmpTransp = function(v){ CMP.transp=!!v; return cmpSobreposto(); };
+window.cmpOpa = function(v){ CMP.opa=Math.max(5,Math.min(100,+v||22)); return cmpSobreposto(); };
 window.cmpComp = function(v){ CMP.comp=!!v; cmpRodar(); };
 window.CMP_set = function(k,v){ CMP[k]=v; if(k==='ant') CMP.comp=false; if(k==='ant'||k==='tol'||k==='props'){ CMP.res=null; CMP.sel=-1; CMP.tipo=''; CMP.pav=''; } painelCmp(); };
 window.cmpRodar = async function(){
@@ -522,14 +586,16 @@ window.cmpRodar = async function(){
       dica(`${ant.revisao} → ${ED.rev.revisao}: ${r.nNovo} nova(s), ${r.nRem} removida(s), ${r.nAlt} com geometria mudada${CMP.props?', '+r.nProp+' com propriedade mudada':''}.`, 6000); }
   }catch(e){ dica('Não comparou: '+(e.message||e), 8000); }
   CMP.rodando=false; painelCmp();
+  if(CMP.res) await cmpSobreposto(true);
 };
 window.cmpMostrar = async function(i){
   const g=CMP.res && CMP.res.grupos[i]; if(!g) return;
-  CMP.sel=i; painelCmp();
+  CMP.sel=i; CMP.visao='grp'; painelCmp();
+  if(_sobRodando) try{ await _sobRodando; }catch(_){}   // termina a visão em curso antes de isolar
   try{ await B3.mostrarGrupoRev(ED.V, 0, g); }catch(e){ dica('Não mostrou: '+(e.message||e)); }
 };
 window.cmpVerTudo = async function(quieto){
-  if(!ED.V) return; CMP.sel=-1;
+  if(!ED.V) return; CMP.sel=-1; if(!quieto) CMP.visao='';
   try{ await B3.limparDestaqueCategoria(ED.V); }catch(_){}
   try{ await B3.limparPeDireito(ED.V); }catch(_){}   // tira o fantasma da revisão antiga e as cores
   if(!quieto){ painelCmp(); try{ B3.enquadrar(ED.V); }catch(_){} }
@@ -601,7 +667,11 @@ async function iniciar(){
   }catch(e){ parar(esc(e.message||e)); return; }
   // hover do snap só enquanto espera o clique do marco
   ED.V.canvas.addEventListener('pointermove', (e)=>{ if(ED.armado) B3.snapHover(ED.V, e, ()=>!!ED.armado).catch(()=>{}); });
-  document.addEventListener('keydown', (e)=>{ if(e.key==='Escape' && ED.armado) armar(ED.armado); });
+  document.addEventListener('keydown', (e)=>{
+    if(e.key==='Escape' && ED.armado) armar(ED.armado);
+    // A = alterna revisão inteira (fora de campo de texto/seleção)
+    if((e.key==='a'||e.key==='A') && !e.ctrlKey && !e.metaKey && !e.altKey && ED.modo==='comparar' && CMP.res && !/^(INPUT|SELECT|TEXTAREA)$/.test((document.activeElement||{}).tagName||'')){ e.preventDefault(); cmpAlternar(); }
+  });
   dica('Baixando o modelo…', 60000);
   try{
     await B3.carregar(ED.V, [{ id:arq.id, nome:doc.codigo, url:()=>cdeUrl(arq.frag_path) }], (t)=>dica(t, 60000));

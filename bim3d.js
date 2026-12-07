@@ -2957,9 +2957,73 @@ export async function compararRevisoes(V, mi, opts){
     g.titulo=_ROT_REV[g.tipo]+(g.tipo==='deslocado'||g.tipo==='modificado'?' (até '+fmtDist(g.maxDesl)+')':'')+': '+n+' × '+g.rot;
     if(g.tipo==='props'){ const top=[...g.props.entries()].sort((a,b)=>b[1].n-a[1].n)[0]; if(top) g.detalhe='“'+top[0]+'” '+top[1].antes+' → '+top[1].depois+(g.props.size>1?' + '+(g.props.size-1)+' outra(s)':''); }
     g.props=undefined; });
-  V._cmpRes={ mi, grupos:lista };
+  const comPropDif=new Set(); lista.forEach(g=>{ if(g.tipo==='props') g.idsN.forEach(i=>comPropDif.add(i)); });
+  V._cmpRes={ mi, grupos:lista, igualN:iguais.map(p=>p[0]).filter(i=>!comPropDif.has(i)) };
   dica('');
   return { grupos:lista, nNovo, nRem, nAlt, nProp, nIgual, nN:N.lista.length, nO:O.lista.length, casados:pares.length, porPosicao, desloc, compensado:!!comp, ms:Math.round(performance.now()-t0) };
+}
+function _porAntigaNaCena(V, x){
+  const T=V.THREE, c=V._cmp, o=c.model.object;
+  if(c._pos0){ o.position.copy(c._pos0); if(c._comp) o.position.add(new T.Vector3(c._comp.x,c._comp.y,c._comp.z)); o.updateMatrixWorld(true); }
+  else if(x){ o.position.copy(x.model.object.position); o.quaternion.copy(x.model.object.quaternion); o.scale.copy(x.model.object.scale); o.updateMatrixWorld(true); }
+  V.scene.add(o);
+}
+// VISÃO SOBREPOSTA (item 232, 2026-12-07): as duas revisões juntas, cada peça com a
+// cor do que aconteceu com ela — iguais cinza translúcido (referência), novas verde,
+// removidas vermelho translúcido (da antiga), mudou âmbar + cinza na posição antiga.
+//  o.tipos = { igu, nov, rem, mud } (false desliga a camada); o.opaIguais 0–1.
+//  Padrão das iguais = cinza SÓLIDO (opaIguais 1): transparência no Fragments pesa;
+//  translúcido só quando o usuário pede (opaIguais < 1).
+//  Só o modelo comparado fica visível (as outras disciplinas abertas somem, como no grupo).
+export async function mostrarSobreposto(V, mi, o){
+  const T=V.THREE, R=V._cmpRes, c=V._cmp, x=V.modelos[mi]; if(!R||!x) return;
+  o=o||{}; const tp=Object.assign({ igu:true, nov:true, rem:true, mud:true }, o.tipos||{});
+  const opa=Math.min(1,Math.max(0.02,o.opaIguais!=null?+o.opaIguais:1));
+  await _limparFantasma(V);
+  const nov=[], mud=[], rem=[], ant=[];
+  for(const g of R.grupos){
+    if(g.tipo==='novo') nov.push(...g.idsN);
+    else if(g.tipo==='removido') rem.push(...g.idsO);
+    else { mud.push(...g.idsN); if(g.tipo!=='props') ant.push(...g.idsO); } }
+  const igu=R.igualN||[];
+  const hl=async(model, ids, cor, op)=>{ if(!ids.length) return; try{ await model.highlight(ids,{ color:new T.Color(cor), renderedFaces:1, opacity:op, transparent:op<1 }); }catch(_){} };
+  for(const y of V.modelos){ try{ await y.model.resetHighlight(); }catch(_){} try{ await y.model.setVisible(undefined,false); }catch(_){} }
+  const vis=[...(tp.igu?igu:[]), ...(tp.nov?nov:[]), ...(tp.mud?mud:[])];
+  if(vis.length){ try{ await x.model.setVisible(vis,true); }catch(_){} }
+  if(tp.igu) await hl(x.model, igu, opa<1?0xAFC0DD:0x7E8AA0, opa);   // sólido: cinza médio, p/ não brigar com as cores
+  if(tp.nov) await hl(x.model, nov, 0x34D399, 1);
+  if(tp.mud) await hl(x.model, mud, 0xE8960A, 1);
+  const idsO=[...(tp.rem?rem:[]), ...(tp.mud?ant:[])];
+  if(c && idsO.length){
+    _porAntigaNaCena(V, x);
+    try{ await c.model.resetHighlight(); }catch(_){}
+    try{ await c.model.setVisible(undefined,false); await c.model.setVisible(idsO,true); }catch(_){}
+    if(tp.rem) await hl(c.model, rem, 0xE74C3C, 0.5);
+    if(tp.mud) await hl(c.model, ant, 0xCBD5E1, 0.45);
+  } else await _tirarAntiga(V);
+  V._isolado=true; V._isoladoPorMod={[mi]:vis}; V._ultimaSelecao=V._isoladoPorMod; V._colorido=false; V._cores=null;
+  try{ await V.fragments.update(true); }catch(_){}
+  return { igu:igu.length, nov:nov.length, rem:rem.length, mud:mud.length, ant:ant.length };
+}
+// REVISÃO INTEIRA (2026-12-07): uma das duas revisões completa, com as cores normais,
+// sem mexer na câmera — alternando 'antiga'/'atual' o usuário "pisca" uma sobre a outra.
+// A antiga vai no mesmo lugar da comparação (_porAntigaNaCena: _pos0 + desconto).
+export async function mostrarRevisaoInteira(V, mi, qual){
+  const c=V._cmp, x=V.modelos[mi]; if(!x) return;
+  await _limparFantasma(V);
+  for(const y of V.modelos){ try{ await y.model.resetHighlight(); }catch(_){} try{ await y.model.setVisible(undefined,false); }catch(_){} }
+  if(qual==='antiga' && c){
+    _porAntigaNaCena(V, x);
+    try{ await c.model.resetHighlight(); }catch(_){}
+    try{ await c.model.setVisible(undefined,true); }catch(_){}
+    V._isolado=true; V._isoladoPorMod={[mi]:[]};
+  } else {
+    await _tirarAntiga(V);
+    try{ await x.model.setVisible(undefined,true); }catch(_){}
+    V._isolado=false; V._isoladoPorMod=null;
+  }
+  V._ultimaSelecao=null; V._colorido=false; V._cores=null;
+  try{ await V.fragments.update(true); }catch(_){}
 }
 // Clique num grupo: só as peças dele — atual (verde novo / âmbar alterado) e,
 // da revisão antiga, o fantasma (vermelho removido / cinza posição antiga).
@@ -2974,10 +3038,7 @@ export async function mostrarGrupoRev(V, mi, g){
     // No lugar onde o autoCoordinate a pôs (_pos0, o mesmo referencial das caixas que a
     // comparação mediu) — antes copiava a posição do modelo atual, o que deslocava o
     // fantasma quando as coordenadas mudaram entre as revisões. Compensado: + o deslocamento.
-    const o=c.model.object;
-    if(c._pos0){ o.position.copy(c._pos0); if(c._comp) o.position.add(new T.Vector3(c._comp.x,c._comp.y,c._comp.z)); o.updateMatrixWorld(true); }
-    else if(x){ o.position.copy(x.model.object.position); o.quaternion.copy(x.model.object.quaternion); o.scale.copy(x.model.object.scale); o.updateMatrixWorld(true); }
-    V.scene.add(o);
+    _porAntigaNaCena(V, x);
     try{ await c.model.setVisible(undefined,false); await c.model.setVisible(g.idsO,true); }catch(_){}
     const rem=g.tipo==='removido';
     try{ await c.model.highlight(g.idsO,{color:new T.Color(rem?0xE74C3C:0xCBD5E1),renderedFaces:1,opacity:rem?0.5:0.45,transparent:true}); }catch(_){}
