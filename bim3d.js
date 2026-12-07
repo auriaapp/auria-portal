@@ -3800,9 +3800,24 @@ export function snapEsconder(V){
 // clique usar exatamente o mesmo ponto que o usuário vê.
 export async function medirHover(V, ev){
   if(!V.vivo || !V.medida.ativo) return;
+  return snapHover(V, ev, ()=>V.medida.ativo);
+}
+// Ponto com o MESMO snap da trena (vértice > aresta > face; sem snap, raycast puro).
+// Usado pelo marco de alinhamento do editor_ifc.html. → { point (mundo), cls 0|1|2, modelo } | null
+export async function pontoSnap(V, ev){
+  if(V.medida.snapOn){
+    const s=await melhorSnap(V, ev);
+    if(s && s.point) return { point:s.point.clone(), cls:s.snappingClass|0, modelo:s.__modelo };
+  }
+  const h=await raycast(V, ev);
+  return h && h.point ? { point:h.point.clone(), cls:2, modelo:null } : null;
+}
+// Marcadores de hover do snap fora da trena (ex.: marco). ainda(): continua valendo após o await?
+export async function snapHover(V, ev, ainda){
+  if(!V.vivo) return;
   if(!V.medida.snapOn){ snapEsconder(V); return; }
   const s=await melhorSnap(V, ev);
-  if(!V.vivo || !V.medida.ativo) return;
+  if(!V.vivo || (ainda && !ainda())) return;
   V.medida.snap=s;
   const vis=snapVis(V);
   vis[0].visible=vis[1].visible=vis[2].visible=vis.linha.visible=false;

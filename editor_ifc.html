@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Cache-Control" content="no-cache, must-revalidate">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Editor IFC · Auria</title>
+<link rel="icon" type="image/png" href="favicon.png">
+<!--
+  Editor de IFC (estudo docs/estudo_edicao_ifc.md, aprovado 2026-12-06).
+  Página PRÓPRIA, aberta do App em aba nova: editor_ifc.html?arq=<cde_arquivo_auria.id>
+  O motor 3D é o bim3d.js (base única). Cada edição vira uma OPERAÇÃO; o arquivo do
+  projetista nunca é sobrescrito — "Gerar revisão" (F3) cria um IFC derivado pelo corretor.
+  F1: abrir o modelo + MARCO de alinhamento (origem_ref do empreendimento).
+-->
+<script src="auria_busy.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script type="importmap">
+{"imports":{
+  "three":"https://esm.sh/three@0.185.1",
+  "three/":"https://esm.sh/three@0.185.1/",
+  "@thatopen/fragments":"https://esm.sh/@thatopen/fragments@3.4.6?external=three"
+}}
+</script>
+<style>
+  :root{
+    --bg:#0E1726; --bg2:#152036; --panel:#1B2740; --line:#2C3B5C; --txt:#E7EDF8; --mut:#8CA0C4;
+    --lar:#F28C28; --larT:rgba(242,140,40,.14); --larB:rgba(242,140,40,.55); --ok:#34D399; --warn:#E9B44C; --err:#F87171;
+    --mono:Consolas,"Cascadia Mono",monospace; --azul:#7FB3D3; --cena:#0F1117;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{background:var(--bg);color:var(--txt);font-family:"Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+  .mono{font-family:var(--mono)}
+  #carregando{flex:1;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:14px;padding:30px;text-align:center;line-height:1.6}
+
+  .tb{display:flex;align-items:center;gap:6px;background:var(--panel);border-bottom:1px solid var(--line);padding:6px 10px;font-size:12px;color:var(--mut);flex:none}
+  .tb img{height:22px;margin-right:2px}
+  .tb .nome{color:var(--lar);font-weight:800;font-size:11px;letter-spacing:.1em}
+  .tb .cd{font-family:var(--mono);color:#9EC1FF;font-size:12.5px}
+  .tb .sep{width:1px;height:20px;background:var(--line);margin:0 3px}
+  .tb button{border:1px solid var(--line);border-radius:8px;padding:4px 10px;color:#cbd5e1;background:var(--bg2);font:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+  .tb button:hover{border-color:#41557d}
+  .tb button.on{border-color:var(--lar);color:var(--lar);background:var(--larT)}
+  .tb .dir{margin-left:auto;display:flex;gap:6px;align-items:center}
+  .selo{border:1px solid var(--line);border-radius:999px;padding:2px 9px;font-size:11px;color:var(--mut)}
+  .selo.lar{border-color:var(--larB);color:var(--lar)}
+
+  #stage{position:relative;flex:1;background:var(--cena);overflow:hidden}
+  #cena{position:absolute;inset:0}
+  #dica{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:rgba(15,23,42,.94);border:1px solid var(--line);border-radius:9px;padding:7px 13px;font-size:12.5px;color:var(--txt);z-index:6;pointer-events:none;opacity:0;transition:opacity .2s;max-width:70%}
+  #dica.on{opacity:1}
+
+  /* painel do marco */
+  .painel{position:absolute;top:12px;right:12px;width:360px;max-height:calc(100% - 24px);overflow:auto;background:rgba(27,39,64,.97);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.5);z-index:5;font-size:12px;color:var(--mut)}
+  .painel .hd{display:flex;align-items:center;gap:7px;padding:9px 12px;border-bottom:1px solid var(--line);color:var(--txt);font-weight:700;font-size:13px;position:sticky;top:0;background:#1B2740;z-index:1}
+  .painel .hd .rec{background:none;border:1px solid var(--line);border-radius:6px;color:var(--mut);cursor:pointer;padding:0 7px;font-size:12px;margin-left:6px}
+  .painel .hd .rec:hover{color:var(--txt)}
+  .painel .hd small{margin-left:auto;color:var(--mut);font-weight:600;font-family:var(--mono)}
+  .sc{padding:10px 12px;border-bottom:1px solid var(--line)}
+  .lb{display:flex;align-items:center;font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--azul);font-weight:800;margin-bottom:7px}
+  .lb span{margin-left:auto;text-transform:none;letter-spacing:0;color:var(--mut);font-weight:600;font-size:11px}
+  .g3{display:grid;grid-template-columns:1.25fr 1.25fr .9fr;gap:6px}
+  .fld label{display:block;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:#7F93B8;font-weight:700;margin:0 0 3px 1px}
+  .fld input{width:100%;background:#0b1322;border:1px solid var(--line);border-radius:6px;padding:5px 7px;color:var(--txt);font-family:var(--mono);font-size:12px;outline:none}
+  .fld input:focus{border-color:var(--lar)}
+  .fld input:disabled{color:#c3cee3;background:#111a2c;border-color:#24314d}
+  .fld input.lido{border-color:var(--larB)}
+  .ln{display:flex;align-items:center;gap:7px;margin-top:8px}
+  .ln .fld{flex:1}
+  .ck{display:flex;align-items:center;gap:7px;color:#cbd5e1;cursor:pointer;user-select:none;margin-top:9px}
+  .ck input{accent-color:var(--lar)}
+  .bt{border:1px solid var(--line);border-radius:7px;padding:5px 11px;color:#cbd5e1;background:var(--bg2);font:inherit;font-size:12px;cursor:pointer}
+  .bt:hover:not(:disabled){border-color:#41557d}
+  .bt:disabled{opacity:.45;cursor:default}
+  .bt.p{background:var(--lar);border-color:var(--lar);color:#1a1205;font-weight:800}
+  .bt.armado{border-color:var(--lar);color:var(--lar);background:var(--larT)}
+  .acoes{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;margin-top:10px}
+  .dif{font-family:var(--mono);color:var(--txt);margin-top:8px;line-height:1.6}
+  .dif b{color:var(--lar)} .dif .ok{color:var(--ok)}
+  .vazio{color:var(--mut);font-style:italic}
+  .nota{font-size:11px;color:var(--mut);line-height:1.5;margin-top:7px}
+  .op{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:start;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);margin-top:6px}
+  .op b{color:var(--txt);font-weight:600;font-size:12px} .op i{display:block;font-style:normal;color:#94a3b8;font-size:11px;font-family:var(--mono);margin-top:2px}
+  .op button{background:none;border:none;color:#94a3b8;cursor:pointer;font-size:13px}
+  .op button:hover{color:var(--err)}
+
+  /* etiqueta do marco (desenho C) */
+  .mkEt{position:absolute;z-index:4;transform:translate(-50%,-100%);pointer-events:none;background:rgba(11,19,34,.96);border:1px solid var(--lar);border-radius:7px;padding:4px 8px;font-family:var(--mono);font-size:11px;color:var(--txt);white-space:nowrap;line-height:1.45}
+  .mkEt b{color:var(--lar);font-family:"Segoe UI",system-ui,sans-serif;font-size:11px;margin-right:4px}
+  .mkEt.alvo{border-color:#8CA0C4;border-style:dashed} .mkEt.alvo b{color:#B8C6E0}
+</style>
+</head>
+<body>
+<div id="carregando">Abrindo o editor…</div>
+<div id="app" style="display:none;flex:1;flex-direction:column;min-height:0">
+  <div class="tb">
+    <img src="logo_symbol.png" alt="Auria">
+    <span class="nome">EDITOR</span>
+    <span class="cd" id="tbCod">—</span>
+    <span class="sep"></span>
+    <button id="btMarco" class="on" onclick="recolher(document.getElementById('pnMarco').style.display!=='none')" title="Mostrar/recolher o painel do marco">⊕ Marco</button>
+    <button onclick="enquadrar()" title="Enquadrar o modelo">⛶ Enquadrar</button>
+    <span class="dir">
+      <span class="selo" id="seloPapel"></span>
+      <span class="selo lar" id="seloOps" style="display:none"></span>
+    </span>
+  </div>
+  <div id="stage">
+    <div id="cena"></div>
+    <div class="painel" id="pnMarco"></div>
+    <div id="dica"></div>
+  </div>
+</div>
+
+<script>
+const SUPA_URL = 'https://sabzccokueowpromwxdg.supabase.co';
+const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNhYnpjY29rdWVvd3Byb213eGRnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ5MjIxMTcsImV4cCI6MjA5MDQ5ODExN30.2sjY0auOwEEjkaXF7jaE_fRB8FG5H2r18BQqp-5HOcE';
+const sb = window.supabase.createClient(SUPA_URL, SUPA_KEY);
+</script>
+<script type="module">
+const B3 = await import('./bim3d.js?v=2026-12-06e');
+const $ = (id)=>document.getElementById(id);
+const esc = (s)=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ── estado ────────────────────────────────────────────────────────────────
+const ED = {
+  user:null, arq:null, doc:null, rev:null, emp:null, papel:null,
+  V:null, mod:null, M0:null,           // modelo carregado + matriz original do objeto
+  marco:null,                          // origem_ref do empreendimento {e,n,cota,rot_graus,ponto,m2:{e,n,cota}}
+  lido:{ m1:null, m2:null },           // pontos lidos NESTE modelo, em coordenada ORIGINAL do IFC {x,y,z}
+  usarM2:false, armado:null,           // 'm1' | 'm2' enquanto espera o clique
+  ops:[],                              // operações pendentes (F1: guardadas no navegador; F3 → banco)
+  mc:null                              // IfcMapConversion do arquivo (ifc_meta), se houver
+};
+const coord = ()=> ED.papel==='coordenador';
+
+// ── números pt-BR ─────────────────────────────────────────────────────────
+function fmt(v, casas=3){ if(v==null||!isFinite(v)) return ''; return Number(v).toLocaleString('pt-BR',{minimumFractionDigits:casas,maximumFractionDigits:casas}); }
+function fmtD(v){ if(!isFinite(v)) return '—'; const s=Math.abs(v)<0.0005?'±':(v>0?'+':'−'); return s+fmt(Math.abs(v)); }
+function num(s){
+  s=String(s==null?'':s).trim().replace(/\s/g,''); if(!s) return null;
+  if(s.includes(',')) s=s.replace(/\./g,'').replace(',','.');
+  else if((s.match(/\./g)||[]).length>1) s=s.replace(/\./g,'');
+  const v=parseFloat(s); return isFinite(v)?v:null;
+}
+let _dT=0; function dica(t, ms=3500){ const d=$('dica'); d.textContent=t; d.classList.add('on'); clearTimeout(_dT); _dT=setTimeout(()=>d.classList.remove('on'), ms); }
+
+// ── coordenadas ──────────────────────────────────────────────────────────
+// O Fragments entrega Y para cima e recentra pelo 1º modelo (baseCoordinates, ver
+// bim3d.cotaZ/origemProjeto): coordenada nativa (Y-up) = mundo − base. No IFC (Z-up):
+// X = x, Y = −z, Z = y.  Com IfcMapConversion, E/N saem dela; sem ela, E/N = X/Y do arquivo.
+const THREE = ()=> ED.V.THREE;
+function base(){ return B3.origemProjeto(ED.V); }
+function mundoParaIfc(p){   // ponto do mundo (com a prévia aplicada) → coordenada ORIGINAL do IFC
+  const q=p.clone().applyMatrix4(prevInv());
+  const [bx,by,bz]=base();
+  return { x:q.x-bx, y:-(q.z-bz), z:q.y-by };
+}
+function ifcParaMundo(c, comPrevia=true){
+  const [bx,by,bz]=base();
+  const p=new (THREE().Vector3)(c.x+bx, c.z+by, -c.y+bz);
+  return comPrevia ? p.applyMatrix4(prevMat()) : p;
+}
+function paraEN(c){   // local do IFC → E/N/Z
+  const m=ED.mc; if(!m) return { e:c.x, n:c.y, z:c.z };
+  const r=(+m.rot_graus||0)*Math.PI/180, k=+m.escala||1;
+  return { e:(+m.e||0)+k*(c.x*Math.cos(r)-c.y*Math.sin(r)), n:(+m.n||0)+k*(c.x*Math.sin(r)+c.y*Math.cos(r)), z:(+m.h||0)+c.z };
+}
+function deEN(t){     // E/N/Z → local do IFC
+  const m=ED.mc; if(!m) return { x:t.e, y:t.n, z:t.z };
+  const r=(+m.rot_graus||0)*Math.PI/180, k=+m.escala||1, de=(t.e-(+m.e||0))/k, dn=(t.n-(+m.n||0))/k;
+  return { x:de*Math.cos(r)+dn*Math.sin(r), y:-de*Math.sin(r)+dn*Math.cos(r), z:t.z-(+m.h||0) };
+}
+
+// ── prévia da operação mover_origem (sem tocar no arquivo) ────────────────
+// Mesma conta do corretor F6: p' = R(giro em torno do 0,0,0 do IFC)·p + (dx,dy,dz).
+// No mundo do three: T(base)·T(dx,dz,−dy)·Ry(giro)·T(−base).
+function opMover(){ return ED.ops.find(o=>o.op==='mover_origem')||null; }
+function prevMat(){
+  const T=THREE(), m=new T.Matrix4(), o=opMover(); if(!o) return m;
+  const [bx,by,bz]=base();
+  return m.makeTranslation(bx+(o.dx||0), by+(o.dz||0), bz-(o.dy||0))
+    .multiply(new T.Matrix4().makeRotationY((o.rot_graus||0)*Math.PI/180))
+    .multiply(new T.Matrix4().makeTranslation(-bx,-by,-bz));
+}
+function prevInv(){ return prevMat().invert(); }
+function aplicarPrevia(){
+  const obj=ED.mod && ED.mod.model && ED.mod.model.object; if(!obj) return;
+  if(!ED.M0) ED.M0=obj.matrix.clone();
+  obj.matrixAutoUpdate=false;
+  obj.matrix.copy(prevMat().multiply(ED.M0));
+  obj.matrixWorldNeedsUpdate=true; obj.updateMatrixWorld(true);
+  try{ ED.V.fragments.update(true); }catch(_){}
+  desenharMarcos();
+}
+function opsChave(){ return 'auria_editor_ops:'+ED.arq.id; }
+function opsSalvar(){ try{ localStorage.setItem(opsChave(), JSON.stringify(ED.ops)); }catch(_){} seloOps(); }
+function opsLer(){ try{ ED.ops=JSON.parse(localStorage.getItem(opsChave())||'[]')||[]; }catch(_){ ED.ops=[]; } }
+function seloOps(){ const s=$('seloOps'), n=ED.ops.length; s.style.display=n?'':'none'; s.textContent=n+(n>1?' operações pendentes':' operação pendente'); }
+
+// ── desenho C: seta + anel + etiqueta (tamanho fixo na tela) ──────────────
+const MK=[];   // { g, el, mundo }
+function limparMarcos(){ MK.forEach(m=>{ try{ ED.V.scene.remove(m.g); m.g.traverse(o=>{ o.geometry&&o.geometry.dispose(); o.material&&o.material.dispose(); }); }catch(_){} m.el.remove(); }); MK.length=0; }
+function marcoDesenho(mundo, rot, linhas, alvo, tripe){
+  const T=THREE(), g=new T.Group(), cor=alvo?0x8CA0C4:0xF28C28;
+  const mat=()=>new T.MeshBasicMaterial({ color:cor, depthTest:false, transparent:true, opacity:alvo?0.8:1 });
+  // unidades em "pixels" — o grupo é escalado por quadro para px → mundo
+  const cone=new T.Mesh(new T.ConeGeometry(5,14,18), mat()); cone.rotation.x=Math.PI; cone.position.y=7; g.add(cone);
+  const haste=new T.Mesh(new T.CylinderGeometry(1.2,1.2,44,8), mat()); haste.position.y=14+22; g.add(haste);
+  const anel=new T.Mesh(new T.TorusGeometry(11,1.4,8,40), mat()); anel.rotation.x=Math.PI/2; g.add(anel);
+  const nucleo=new T.Mesh(new T.SphereGeometry(2.6,12,12), new T.MeshBasicMaterial({ color:0xffffff, depthTest:false })); g.add(nucleo);
+  if(tripe){   // tripé E/N/Z fraco (só no modo Marco)
+    const ln=(v,c)=>{ const l=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(),v]), new T.LineBasicMaterial({ color:c, depthTest:false, transparent:true, opacity:.5 })); g.add(l); };
+    const r=(rot||0)*Math.PI/180;   // giro do norte: N do marco girado no plano
+    ln(new T.Vector3(40*Math.cos(r),0,-40*Math.sin(r)), 0xF87171);       // E
+    ln(new T.Vector3(-40*Math.sin(r),0,-40*Math.cos(r)), 0x34D399);      // N (IFC +Y = −z do three)
+    ln(new T.Vector3(0,40,0), 0x60A5FA);                                 // Z
+  }
+  g.traverse(o=>{ o.renderOrder=1001; });
+  g.position.copy(mundo); ED.V.scene.add(g);
+  const el=document.createElement('div'); el.className='mkEt'+(alvo?' alvo':''); el.innerHTML=linhas; $('stage').appendChild(el);
+  MK.push({ g, el, mundo:mundo.clone() });
+}
+function quadroMarcos(){
+  requestAnimationFrame(quadroMarcos);
+  const V=ED.V; if(!V||!MK.length) return;
+  const h=V.cont.clientHeight||1, w=V.cont.clientWidth||1;
+  const kpx=2*Math.tan((V.camera.fov*Math.PI/180)/2)/h;   // mundo por pixel, por unidade de distância
+  MK.forEach(m=>{
+    const s=Math.max(1e-6, V.camera.position.distanceTo(m.mundo)*kpx);
+    m.g.scale.setScalar(s);
+    const topo=m.mundo.clone(); topo.y+=62*s;
+    const p=topo.project(V.camera);
+    if(p.z>1||p.z<-1){ m.el.style.display='none'; return; }
+    m.el.style.display=''; m.el.style.left=((p.x*.5+.5)*w)+'px'; m.el.style.top=((-p.y*.5+.5)*h)+'px';
+  });
+}
+function etq(nome, c){ const t=paraEN(c); return `<b>${nome}</b>E ${fmt(t.e)} · N ${fmt(t.n)} · Z ${fmt(t.z)}`; }
+function desenharMarcos(){
+  if(!ED.V) return; limparMarcos();
+  const M=ED.marco, rot=M&&+M.rot_graus||0;
+  // alvo: onde o marco do empreendimento cai no referencial deste arquivo (tracejado).
+  // Se o M1 (com a operação) já está nele, desenha um só, com ✓.
+  const noMarco=(c)=>{ if(!c||!M) return false; const t=paraEN(aplicarOpPonto(c)); return Math.abs(t.e-M.e)<0.0005&&Math.abs(t.n-M.n)<0.0005&&Math.abs(t.z-(+M.cota||0))<0.0005; };
+  const temM2=!!(ED.usarM2 && M && M.m2 && isFinite(M.m2.e) && isFinite(M.m2.n));
+  const no2=(c)=>{ if(!c||!temM2) return false; const t=paraEN(aplicarOpPonto(c)); return Math.abs(t.e-M.m2.e)<0.0005&&Math.abs(t.n-M.m2.n)<0.0005; };
+  const m1ok=noMarco(ED.lido.m1), m2ok=no2(ED.lido.m2);
+  if(M && isFinite(M.e) && isFinite(M.n) && !m1ok){
+    const loc=deEN({ e:+M.e, n:+M.n, z:+M.cota||0 });
+    marcoDesenho(ifcParaMundo(loc,false), rot, `<b>Marco</b>${esc(M.ponto||'do empreendimento')}`, true, true);
+  }
+  if(temM2 && !m2ok){
+    const l2=deEN({ e:+M.m2.e, n:+M.m2.n, z:+M.m2.cota||+M.cota||0 });
+    marcoDesenho(ifcParaMundo(l2,false), rot, '<b>Marco M2</b>', true, false);
+  }
+  // pontos lidos neste modelo (acompanham a prévia)
+  if(ED.lido.m1) marcoDesenho(ifcParaMundo(ED.lido.m1), rot, etq(m1ok?'M1 = marco ✓':'M1', aplicarOpPonto(ED.lido.m1)), false, true);
+  if(ED.usarM2 && ED.lido.m2) marcoDesenho(ifcParaMundo(ED.lido.m2), rot, etq(m2ok?'M2 = marco ✓':'M2', aplicarOpPonto(ED.lido.m2)), false, false);
+}
+function aplicarOpPonto(c){   // coordenada do IFC depois da operação pendente
+  const o=opMover(); if(!o) return c;
+  const r=(o.rot_graus||0)*Math.PI/180;
+  return { x:c.x*Math.cos(r)-c.y*Math.sin(r)+(o.dx||0), y:c.x*Math.sin(r)+c.y*Math.cos(r)+(o.dy||0), z:c.z+(o.dz||0) };
+}
+
+// ── conta do "levar ao marco" ─────────────────────────────────────────────
+function calcularOp(){
+  const M=ED.marco, R1=ED.lido.m1; if(!M||!R1||!isFinite(M.e)||!isFinite(M.n)) return null;
+  const T1=deEN({ e:+M.e, n:+M.n, z:+M.cota||0 });
+  let rot=0;
+  if(ED.usarM2 && ED.lido.m2 && M.m2 && isFinite(M.m2.e) && isFinite(M.m2.n)){
+    const R2=ED.lido.m2, T2=deEN({ e:+M.m2.e, n:+M.m2.n, z:+M.m2.cota||+M.cota||0 });
+    const aR=Math.atan2(R2.y-R1.y, R2.x-R1.x), aT=Math.atan2(T2.y-T1.y, T2.x-T1.x);
+    rot=(aT-aR)*180/Math.PI; while(rot>180) rot-=360; while(rot<=-180) rot+=360;
+    if(Math.abs(rot)<0.001) rot=0;
+  }
+  const r=rot*Math.PI/180, c=Math.cos(r), s=Math.sin(r);
+  const arred=(v)=>Math.round(v*1e6)/1e6;
+  return { op:'mover_origem', dx:arred(T1.x-(R1.x*c-R1.y*s)), dy:arred(T1.y-(R1.x*s+R1.y*c)), dz:arred(T1.z-R1.z), rot_graus:Math.round(rot*1e6)/1e6 };
+}
+
+// ── painel ────────────────────────────────────────────────────────────────
+function fld(id, rot, val, extra=''){ return `<div class="fld"><label>${rot}</label><input id="${id}" value="${esc(val)}" ${extra}></div>`; }
+window.painelMarco = function(){
+  const M=ED.marco||{}, pode=coord(), dis=pode?'':'disabled';
+  const m2=M.m2||{};
+  const L1=ED.lido.m1&&paraEN(ED.lido.m1), L2=ED.lido.m2&&paraEN(ED.lido.m2);
+  const op=calcularOp(), atual=opMover();
+  let dif='<div class="vazio" style="margin-top:8px">Clique em "Marcar M1" e depois no mesmo ponto físico do marco, neste modelo.</div>';
+  if(L1 && isFinite(M.e)){
+    const dE=(+M.e)-L1.e, dN=(+M.n)-L1.n, dZ=(+M.cota||0)-L1.z;
+    const zero=Math.abs(dE)<0.0005&&Math.abs(dN)<0.0005&&Math.abs(dZ)<0.0005&&(!op||!op.rot_graus);
+    dif=`<div class="dif">Diferença (marco − modelo):<br><b>ΔE ${fmtD(dE)} · ΔN ${fmtD(dN)} · ΔZ ${fmtD(dZ)} m</b>`
+      +(op&&op.rot_graus?`<br>giro <b>${fmtD(op.rot_graus)}°</b> (pelo M2)`:'')
+      +(zero?'<br><span class="ok">✓ o modelo já está no marco</span>':'');
+    if(atual && !zero){
+      const D=paraEN(aplicarOpPonto(ED.lido.m1)), e2=(+M.e)-D.e, n2=(+M.n)-D.n, z2=(+M.cota||0)-D.z;
+      const ok=Math.abs(e2)<0.0005&&Math.abs(n2)<0.0005&&Math.abs(z2)<0.0005;
+      dif+=`<br>Com a operação pendente: `+(ok?'<span class="ok">✓ no marco (Δ 0,000)</span>':`ΔE ${fmtD(e2)} · ΔN ${fmtD(n2)} · ΔZ ${fmtD(z2)} m`);
+    }
+    dif+='</div>';
+  } else if(L1){
+    dif='<div class="vazio" style="margin-top:8px">Cadastre o marco do empreendimento acima para ver a diferença.</div>';
+  }
+  $('pnMarco').innerHTML=`
+    <div class="hd">⊕ Marco de alinhamento <small>${esc(ED.rev?ED.rev.revisao:'')}</small><button class="rec" title="Recolher o painel" onclick="recolher(true)">▸</button></div>
+    <div class="sc">
+      <div class="lb">Marco do empreendimento <span>${pode?'BEP · você é coordenador':'só o coordenador altera'}</span></div>
+      <div class="g3">${fld('mE','E (m)',fmt(M.e),dis)}${fld('mN','N (m)',fmt(M.n),dis)}${fld('mZ','Z (m)',fmt(M.cota),dis)}</div>
+      <div class="ln">${fld('mRot','Giro do norte (°)',fmt(M.rot_graus,2),dis+' style="width:100%"')}<div class="fld" style="flex:2.2"><label>Ponto físico</label><input id="mPonto" value="${esc(M.ponto||'')}" placeholder="ex.: quina do P1, eixos A/1" ${dis}></div></div>
+      <label class="ck"><input type="checkbox" id="mUsaM2" ${ED.usarM2?'checked':''} onchange="usarM2(this.checked)"> Conferir o giro com um 2º ponto (M2)</label>
+      ${ED.usarM2?`<div class="g3" style="margin-top:7px">${fld('m2E','E M2 (m)',fmt(m2.e),dis)}${fld('m2N','N M2 (m)',fmt(m2.n),dis)}${fld('m2Z','Z M2 (m)',fmt(m2.cota),dis)}</div>`:''}
+      ${pode?`<div class="acoes"><button class="bt" onclick="salvarMarco()">Salvar marco</button></div>`:''}
+    </div>
+    <div class="sc">
+      <div class="lb">Neste modelo <span>ponto clicado · snap da trena</span></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="bt ${ED.armado==='m1'?'armado':''}" onclick="armar('m1')">⊕ ${L1?'Marcar M1 de novo':'Marcar M1 no modelo'}</button>
+        ${ED.usarM2?`<button class="bt ${ED.armado==='m2'?'armado':''}" onclick="armar('m2')">⊕ ${L2?'Marcar M2 de novo':'Marcar M2'}</button>`:''}
+      </div>
+      ${L1?`<div class="g3" style="margin-top:9px">${fld('lE','E lido',fmt(L1.e),'class="lido" onchange="lidoEditado()"')}${fld('lN','N lido',fmt(L1.n),'class="lido" onchange="lidoEditado()"')}${fld('lZ','Z lido',fmt(L1.z),'class="lido" onchange="lidoEditado()"')}</div>`:''}
+      ${L2&&ED.usarM2?`<div class="nota mono">M2 lido: E ${fmt(L2.e)} · N ${fmt(L2.n)} · Z ${fmt(L2.z)}</div>`:''}
+      ${dif}
+      <div class="acoes">
+        <button class="bt p" onclick="levarAoMarco()" ${op&&!(atual&&JSON.stringify(atual)===JSON.stringify(op))?'':'disabled'}>Levar o modelo ao marco</button>
+      </div>
+    </div>
+    <div class="sc" style="border-bottom:none">
+      <div class="lb">Operações pendentes <span>${ED.ops.length||'nenhuma'}</span></div>
+      ${ED.ops.length?ED.ops.map((o,i)=>`<div class="op"><div><b>Mover a origem do modelo</b><i>ΔX ${fmtD(o.dx)} · ΔY ${fmtD(o.dy)} · ΔZ ${fmtD(o.dz)} m${o.rot_graus?` · giro ${fmt(o.rot_graus,4)}°`:''}</i></div><button title="Desfazer" onclick="desfazerOp(${i})">✕</button></div>`).join('')
+        :'<div class="vazio">O modelo está como o projetista entregou.</div>'}
+      <div class="nota">O que aparece na tela é uma prévia: o arquivo do projetista não muda. "Gerar revisão" (um IFC derivado, ex. ${esc(ED.rev?ED.rev.revisao:'R00')}-A1) chega na próxima fase.</div>
+    </div>`;
+};
+window.recolher = function(sim){ $('pnMarco').style.display=sim?'none':''; $('btMarco').classList.toggle('on', !sim); };
+window.usarM2 = function(on){ ED.usarM2=!!on; desenharMarcos(); painelMarco(); };
+window.armar = function(q){
+  ED.armado = ED.armado===q ? null : q;
+  ED.V.canvas.style.cursor = ED.armado ? 'crosshair' : '';
+  if(!ED.armado) B3.snapEsconder(ED.V);
+  dica(ED.armado ? `Clique no ponto físico do marco${q==='m2'?' (M2)':''}: quina, eixo ou vértice. O snap gruda no vértice.` : 'Cancelado.');
+  painelMarco();
+};
+window.lidoEditado = function(){
+  const e=num($('lE').value), n=num($('lN').value), z=num($('lZ').value);
+  if(e==null||n==null||z==null){ dica('Coordenada inválida.'); return painelMarco(); }
+  ED.lido.m1=deEN({ e, n, z }); desenharMarcos(); painelMarco();
+};
+window.salvarMarco = async function(){
+  const g=(id)=>{ const el=$(id); return el?num(el.value):null; };
+  const e=g('mE'), n=g('mN'), z=g('mZ'), rot=g('mRot');
+  if(e==null||n==null){ dica('Preencha E e N do marco.'); return; }
+  const novo={ ...(ED.marco||{}), e, n, cota:z==null?0:z, rot_graus:rot==null?0:rot, ponto:($('mPonto').value||'').trim()||null };
+  if(ED.usarM2){ const e2=g('m2E'), n2=g('m2N'), z2=g('m2Z'); novo.m2 = (e2!=null&&n2!=null) ? { e:e2, n:n2, cota:z2==null?novo.cota:z2 } : null; }
+  if(!novo.m2) delete novo.m2;
+  const { error } = await sb.rpc('emp_set_origem_ref', { p_emp:ED.emp.id, p_origem:novo, p_arquivo:ED.emp.origem_ref_arquivo_id||null });
+  if(error){ dica('Não salvou: '+error.message, 6000); return; }
+  ED.marco=novo; ED.emp.origem_ref=novo; dica('Marco do empreendimento salvo. Vale para todos os modelos deste empreendimento.');
+  desenharMarcos(); painelMarco();
+};
+window.levarAoMarco = function(){
+  const op=calcularOp(); if(!op) return;
+  ED.ops=ED.ops.filter(o=>o.op!=='mover_origem'); ED.ops.push(op); opsSalvar();
+  aplicarPrevia(); painelMarco();
+  dica('Prévia aplicada: o modelo foi levado ao marco. O arquivo original continua igual.');
+};
+window.desfazerOp = function(i){ ED.ops.splice(i,1); opsSalvar(); aplicarPrevia(); painelMarco(); dica('Operação desfeita.'); };
+window.enquadrar = function(){ try{ B3.enquadrar(ED.V); }catch(_){} };
+
+// ── clique no 3D ──────────────────────────────────────────────────────────
+async function aoSelecionar(V, ev){
+  if(!ED.armado) return;
+  const r=await B3.pontoSnap(V, ev);
+  if(!r){ dica('Clique sobre o modelo.'); return; }
+  const c=mundoParaIfc(r.point);
+  ED.lido[ED.armado]=c;
+  const tipo=['vértice','aresta','face'][r.cls]||'face';
+  dica(`${ED.armado.toUpperCase()} lido (snap: ${tipo}).`);
+  ED.armado=null; V.canvas.style.cursor=''; B3.snapEsconder(V);
+  desenharMarcos(); painelMarco();
+}
+
+// ── início ────────────────────────────────────────────────────────────────
+async function cdeUrl(path){
+  const { data, error } = await sb.functions.invoke('cde-r2', { body:{ action:'download', path } });
+  if(error){ let m=error.message; try{ const b=await error.context.json(); if(b&&b.error) m=b.error; }catch(_){} throw new Error('R2: '+m); }
+  if(!data||!data.url) throw new Error('R2 não devolveu URL');
+  return data.url;
+}
+function parar(msg){ $('carregando').innerHTML=msg; $('carregando').style.display='flex'; $('app').style.display='none'; }
+async function iniciar(){
+  let session=null;
+  try{ const r=await sb.auth.getSession(); session=r.data&&r.data.session; }catch(_){}
+  if(!session){ location.replace('./?next='+encodeURIComponent('editor_ifc.html'+location.search)); return; }
+  const { data:perfil } = await sb.from('usuarios_auria').select('nome,role').eq('id',session.user.id).maybeSingle();
+  if(!perfil || perfil.role!=='analista'){ parar('O editor de modelos é da coordenação (analista).<br><a href="./" style="color:#9EC1FF">Voltar</a>'); return; }
+  ED.user={ id:session.user.id, nome:perfil.nome||session.user.email };
+  const arqId=new URLSearchParams(location.search).get('arq');
+  if(!arqId){ parar('Abra o editor pelo App: clique com o botão direito no modelo → "Editar modelo ↗".'); return; }
+  const { data:arq } = await sb.from('cde_arquivo_auria').select('id,nome,revisao_id,frag_status,frag_path,ifc_meta,removido_em').eq('id',arqId).maybeSingle();
+  if(!arq || arq.removido_em){ parar('Modelo não encontrado (ou você não tem acesso).'); return; }
+  if(arq.frag_status!=='pronto' || !arq.frag_path){ parar('Este modelo ainda está sendo convertido para o 3D. Tente de novo em alguns minutos.'); return; }
+  const { data:rev } = await sb.from('cde_revisao_auria').select('id,revisao,documento_id').eq('id',arq.revisao_id).maybeSingle();
+  const { data:doc } = rev ? await sb.from('cde_documento_auria').select('id,codigo,titulo,empreendimento_id').eq('id',rev.documento_id).maybeSingle() : { data:null };
+  if(!doc){ parar('Modelo sem documento no CDE.'); return; }
+  const { data:vin } = await sb.from('analista_empreendimento_auria').select('papel,ativo').eq('analista_id',ED.user.id).eq('empreendimento_id',doc.empreendimento_id).eq('ativo',true).maybeSingle();
+  if(!vin){ parar('Você não está vinculado a este empreendimento.'); return; }
+  const { data:emp } = await sb.from('empreendimentos_auria').select('id,nome,origem_ref,origem_ref_arquivo_id').eq('id',doc.empreendimento_id).maybeSingle();
+  Object.assign(ED, { arq, rev, doc, emp, papel:vin.papel||'coordenador', marco:emp&&emp.origem_ref||null });
+  ED.mc = (arq.ifc_meta && arq.ifc_meta.map_conversion) || null;
+  ED.usarM2 = !!(ED.marco && ED.marco.m2);
+  document.title='Editor · '+doc.codigo+(rev.revisao?' '+rev.revisao:'');
+  $('tbCod').textContent=doc.codigo+(rev.revisao?'-'+rev.revisao:'');
+  $('seloPapel').textContent=(emp?emp.nome+' · ':'')+(coord()?'coordenador':'analista');
+  $('carregando').style.display='none'; $('app').style.display='flex';
+  opsLer(); seloOps(); painelMarco();
+
+  try{
+    ED.V=await B3.criar($('cena'), { on:{ selecionar:aoSelecionar, dica:(t)=>dica(t) } });
+  }catch(e){ parar(esc(e.message||e)); return; }
+  // hover do snap só enquanto espera o clique do marco
+  ED.V.canvas.addEventListener('pointermove', (e)=>{ if(ED.armado) B3.snapHover(ED.V, e, ()=>!!ED.armado).catch(()=>{}); });
+  document.addEventListener('keydown', (e)=>{ if(e.key==='Escape' && ED.armado) armar(ED.armado); });
+  dica('Baixando o modelo…', 60000);
+  try{
+    await B3.carregar(ED.V, [{ id:arq.id, nome:doc.codigo, url:()=>cdeUrl(arq.frag_path) }], (t)=>dica(t, 60000));
+  }catch(e){ dica('Não abriu o modelo: '+(e.message||e), 10000); return; }
+  ED.mod=ED.V.modelos[0];
+  if(ED.ops.length) aplicarPrevia(); else desenharMarcos();
+  quadroMarcos();
+  window._ED=ED;   // depuração
+  dica(ED.marco ? 'Modelo aberto. Marque o M1 no mesmo ponto físico do marco.' : (coord()?'Modelo aberto. Cadastre o marco do empreendimento (do BEP) no painel.':'Modelo aberto. O marco do empreendimento ainda não foi cadastrado pelo coordenador.'), 6000);
+}
+iniciar().catch(e=>parar('Erro ao abrir o editor: '+esc(e.message||e)));
+</script>
+</body>
+</html>
