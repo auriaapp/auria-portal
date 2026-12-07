@@ -2816,7 +2816,9 @@ export async function abrirRevisaoAntiga(V, m){
   await fecharRevisaoAntiga(V);
   const bytes=await _baixar(m);
   const model=await V.fragments.load(bytes,{ modelId:opts_id(V)+':cmp:'+m.id, camera:V.camera });
-  V._cmp={ id:m.id, nome:m.nome||'', revisao:m.revisao||'', model, _boxes:null };
+  // _pos0: onde o autoCoordinate pôs a revisão antiga (pelas coordenadas DELA). As caixas
+  // (getBoxes) já vêm nesse referencial; o fantasma tem de ser desenhado no mesmo lugar.
+  V._cmp={ id:m.id, nome:m.nome||'', revisao:m.revisao||'', model, _boxes:null, _pos0:model.object.position.clone(), _comp:null };
   try{ await V.fragments.update(true); }catch(_){}
   return V._cmp;
 }
@@ -2840,7 +2842,12 @@ async function _pecasRev(V, model, boxesCache){
   let guids=[]; try{ guids=await model.getGuidsByLocalIds(lista)||[]; }catch(_){}
   const box=new Map();
   if(boxesCache){ for(const id of lista){ const b=boxesCache.get(id); if(b) box.set(id,b); } }
-  else { let bs=[]; try{ bs=await model.getBoxes(lista)||[]; }catch(_){} lista.forEach((id,i)=>{ const b=bs[i]; if(b&&isFinite(b.min.x)&&isFinite(b.max.x)) box.set(id,b); }); }
+  else {
+    // getBoxes usa a matrixWorld do objeto: a revisão antiga recém-carregada (ou tirada da
+    // cena) ainda tem a matriz velha, sem a posição do autoCoordinate — as caixas vinham
+    // deslocadas e a comparação acusava "o modelo inteiro andou" (HIDR R00×R01: 15 m falsos).
+    try{ model.object.updateMatrixWorld(true); }catch(_){}
+    let bs=[]; try{ bs=await model.getBoxes(lista)||[]; }catch(_){} lista.forEach((id,i)=>{ const b=bs[i]; if(b&&isFinite(b.min.x)&&isFinite(b.max.x)) box.set(id,b); }); }
   return { lista, cat, guid:new Map(lista.map((id,i)=>[id,guids[i]||null])), box };
 }
 // Propriedades "achatadas" (atributos + Psets) p/ comparar: nome → valor em texto.
@@ -2888,6 +2895,24 @@ export async function compararRevisoes(V, mi, opts){
           if(Math.abs(q.min.x-b.min.x)<=tp&&Math.abs(q.min.y-b.min.y)<=tp&&Math.abs(q.min.z-b.min.z)<=tp&&Math.abs(q.max.x-b.max.x)<=tp&&Math.abs(q.max.y-b.max.y)<=tp&&Math.abs(q.max.z-b.max.z)<=tp){ ach=o; break; } } }
       if(ach!=null){ pares.push([id,ach]); usadoO.add(ach); usadoN.add(id); } }
   }
+  // 2b) o MODELO INTEIRO andou? (coordenadas do arquivo mudaram entre as revisões: o
+  //  erro de XYZ). Se a maioria dos pares tem o mesmo deslocamento, ele é informado à
+  //  parte e, com opts.compensar, descontado — sobram só as mudanças de verdade.
+  let desloc=null;
+  if(pares.length>=10){
+    const cont=new Map();
+    for(const [n,o] of pares){ const a=N.box.get(n), b=O.box.get(o); if(!a||!b) continue;
+      const v=[(a.min.x+a.max.x-b.min.x-b.max.x)/2,(a.min.y+a.max.y-b.min.y-b.max.y)/2,(a.min.z+a.max.z-b.min.z-b.max.z)/2];
+      const k=v.map(q=>Math.round(q*100)).join(','); const e=cont.get(k); if(e){ e.n++; } else cont.set(k,{ n:1, v }); }
+    let best=null; for(const e of cont.values()) if(!best||e.n>best.n) best=e;
+    if(best && best.n>=0.6*pares.length && Math.hypot(best.v[0],best.v[1],best.v[2])>tol)
+      desloc={ x:best.v[0], y:best.v[1], z:best.v[2], dist:Math.hypot(best.v[0],best.v[1],best.v[2]), n:best.n };
+  }
+  const comp=(opts&&opts.compensar&&desloc)?desloc:null;
+  c._comp=comp;
+  if(comp){ const T=V.THREE, dv=new T.Vector3(comp.x,comp.y,comp.z), m=new Map();
+    O.box.forEach((b,id)=>{ m.set(id, b.clone().translate(dv)); }); O.boxC=m; }
+  const boxO=(id)=> (comp && O.boxC) ? O.boxC.get(id) : O.box.get(id);
   // 3) classifica
   // pavimento: IfcBuildingStorey do PRÓPRIO modelo (atual ou antigo — modelo de
   //  instalações não tem laje p/ faixa); sem storey, pela faixa das lajes abertas.
@@ -2904,9 +2929,9 @@ export async function compararRevisoes(V, mi, opts){
       else { g.box.x0=Math.min(g.box.x0,b.min.x); g.box.y0=Math.min(g.box.y0,b.min.y); g.box.z0=Math.min(g.box.z0,b.min.z); g.box.x1=Math.max(g.box.x1,b.max.x); g.box.y1=Math.max(g.box.y1,b.max.y); g.box.z1=Math.max(g.box.z1,b.max.z); } } };
   let nNovo=0,nRem=0,nAlt=0,nProp=0,nIgual=0;
   N.lista.forEach(id=>{ if(!usadoN.has(id)){ nNovo++; add('novo', N.cat.get(id), N.box.get(id), id, null, 0); } });
-  O.lista.forEach(id=>{ if(!usadoO.has(id)){ nRem++; add('removido', O.cat.get(id), O.box.get(id), null, id, 0); } });
+  O.lista.forEach(id=>{ if(!usadoO.has(id)){ nRem++; add('removido', O.cat.get(id), boxO(id), null, id, 0); } });
   const iguais=[];
-  for(const [n,o] of pares){ const a=N.box.get(n), b=O.box.get(o); if(!a||!b){ iguais.push([n,o]); continue; }
+  for(const [n,o] of pares){ const a=N.box.get(n), b=boxO(o); if(!a||!b){ iguais.push([n,o]); continue; }
     const d=Math.max(Math.abs(a.min.x-b.min.x),Math.abs(a.min.y-b.min.y),Math.abs(a.min.z-b.min.z),Math.abs(a.max.x-b.max.x),Math.abs(a.max.y-b.max.y),Math.abs(a.max.z-b.max.z));
     if(d<=tol){ iguais.push([n,o]); continue; }
     const tam=Math.max(Math.abs((a.max.x-a.min.x)-(b.max.x-b.min.x)),Math.abs((a.max.y-a.min.y)-(b.max.y-b.min.y)),Math.abs((a.max.z-a.min.z)-(b.max.z-b.min.z)));
@@ -2934,7 +2959,7 @@ export async function compararRevisoes(V, mi, opts){
     g.props=undefined; });
   V._cmpRes={ mi, grupos:lista };
   dica('');
-  return { grupos:lista, nNovo, nRem, nAlt, nProp, nIgual, nN:N.lista.length, nO:O.lista.length, casados:pares.length, porPosicao, ms:Math.round(performance.now()-t0) };
+  return { grupos:lista, nNovo, nRem, nAlt, nProp, nIgual, nN:N.lista.length, nO:O.lista.length, casados:pares.length, porPosicao, desloc, compensado:!!comp, ms:Math.round(performance.now()-t0) };
 }
 // Clique num grupo: só as peças dele — atual (verde novo / âmbar alterado) e,
 // da revisão antiga, o fantasma (vermelho removido / cinza posição antiga).
@@ -2946,8 +2971,12 @@ export async function mostrarGrupoRev(V, mi, g){
   const cor={ novo:0x34D399, deslocado:0xE8960A, modificado:0xE8960A, props:0xE8960A }[g.tipo];
   if(x && g.idsN.length){ try{ await x.model.setVisible(g.idsN,true); await x.model.highlight(g.idsN,{color:new T.Color(cor),renderedFaces:1,opacity:1,transparent:false}); }catch(_){} }
   if(c && g.idsO.length && g.tipo!=='props'){
+    // No lugar onde o autoCoordinate a pôs (_pos0, o mesmo referencial das caixas que a
+    // comparação mediu) — antes copiava a posição do modelo atual, o que deslocava o
+    // fantasma quando as coordenadas mudaram entre as revisões. Compensado: + o deslocamento.
     const o=c.model.object;
-    if(x){ o.position.copy(x.model.object.position); o.quaternion.copy(x.model.object.quaternion); o.scale.copy(x.model.object.scale); o.updateMatrixWorld(true); }
+    if(c._pos0){ o.position.copy(c._pos0); if(c._comp) o.position.add(new T.Vector3(c._comp.x,c._comp.y,c._comp.z)); o.updateMatrixWorld(true); }
+    else if(x){ o.position.copy(x.model.object.position); o.quaternion.copy(x.model.object.quaternion); o.scale.copy(x.model.object.scale); o.updateMatrixWorld(true); }
     V.scene.add(o);
     try{ await c.model.setVisible(undefined,false); await c.model.setVisible(g.idsO,true); }catch(_){}
     const rem=g.tipo==='removido';

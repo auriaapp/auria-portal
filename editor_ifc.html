@@ -100,6 +100,30 @@
   .op button{background:none;border:none;color:#94a3b8;cursor:pointer;font-size:13px}
   .op button:hover{color:var(--err)}
 
+  .tb .sep{width:1px;height:20px;background:var(--line);margin:0 3px}
+  /* comparar revisões */
+  .sel{width:100%;background:#0b1322;border:1px solid var(--line);border-radius:6px;padding:5px 7px;color:var(--txt);font:inherit;font-size:12px;outline:none}
+  .sel:focus{border-color:var(--lar)}
+  .pills{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .pill{border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:#cbd5e1;background:var(--bg2);font:inherit;font-size:11.5px;cursor:pointer}
+  .pill.on{border-color:var(--lar);color:var(--lar);background:var(--larT)}
+  .pill .q{font-family:var(--mono);font-weight:700;margin-left:4px}
+  .num{width:64px;background:#0b1322;border:1px solid var(--line);border-radius:6px;padding:4px 6px;color:var(--txt);font-family:var(--mono);font-size:12px}
+  .res{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:2px}
+  .res div{background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:11px;cursor:pointer}
+  .res div b{display:block;font-family:var(--mono);font-size:16px;color:var(--txt)}
+  .res div.on{border-color:var(--lar);background:var(--larT)}
+  .res div:hover{border-color:#41557d}
+  .ic{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none;color:#0b1322}
+  .ic.novo{background:#34D399} .ic.removido{background:#F87171} .ic.mud{background:#E9B44C}
+  .grp{display:flex;gap:8px;align-items:flex-start;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);margin-top:5px;cursor:pointer}
+  .grp:hover{border-color:#41557d}
+  .grp.on{border-color:var(--lar);background:var(--larT)}
+  .grp b{display:block;color:var(--txt);font-weight:600;font-size:12px}
+  .grp i{display:block;font-style:normal;color:#94a3b8;font-size:11px;margin-top:2px}
+  .leg{display:flex;gap:10px;flex-wrap:wrap;font-size:10.5px;color:var(--mut);margin-top:8px}
+  .leg span{display:inline-flex;align-items:center;gap:5px} .leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
+
   /* etiqueta do marco (desenho C) */
   .mkEt{position:absolute;z-index:4;transform:translate(-50%,-100%);pointer-events:none;background:rgba(11,19,34,.96);border:1px solid var(--lar);border-radius:7px;padding:4px 8px;font-family:var(--mono);font-size:11px;color:var(--txt);white-space:nowrap;line-height:1.45}
   .mkEt b{color:var(--lar);font-family:"Segoe UI",system-ui,sans-serif;font-size:11px;margin-right:4px}
@@ -118,7 +142,9 @@
     <div class="cdh-r"><div class="who"><b id="uNome"></b><span id="uPapel"></span></div></div>
   </header>
   <div class="tb">
-    <button id="btMarco" class="on" onclick="recolher(document.getElementById('pnMarco').style.display!=='none')" title="Mostrar/recolher o painel do marco">⊕ Marco</button>
+    <button id="btMarco" class="on" onclick="modo('marco')" title="Marco de alinhamento (clique de novo recolhe o painel)">⊕ Marco</button>
+    <button id="btCmp" onclick="modo('comparar')" title="Comparar com outra revisão deste modelo (só leitura; clique de novo recolhe o painel)">⇄ Comparar revisões</button>
+    <span class="sep"></span>
     <button onclick="enquadrar()" title="Enquadrar o modelo">⛶ Enquadrar</button>
     <span class="dir">
       <span class="selo lar" id="seloOps" style="display:none"></span>
@@ -127,6 +153,7 @@
   <div id="stage">
     <div id="cena"></div>
     <div class="painel" id="pnMarco"></div>
+    <div class="painel" id="pnCmp" style="display:none"></div>
     <div id="dica"></div>
   </div>
 </div>
@@ -137,7 +164,7 @@ const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsI
 const sb = window.supabase.createClient(SUPA_URL, SUPA_KEY);
 </script>
 <script type="module">
-const B3 = await import('./bim3d.js?v=2026-12-06e');
+const B3 = await import('./bim3d.js?v=2026-12-07b');
 const $ = (id)=>document.getElementById(id);
 const esc = (s)=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -149,7 +176,8 @@ const ED = {
   lido:{ m1:null, m2:null },           // pontos lidos NESTE modelo, em coordenada ORIGINAL do IFC {x,y,z}
   usarM2:false, armado:null,           // 'm1' | 'm2' enquanto espera o clique
   ops:[],                              // operações pendentes (F1: guardadas no navegador; F3 → banco)
-  mc:null                              // IfcMapConversion do arquivo (ifc_meta), se houver
+  mc:null,                             // IfcMapConversion do arquivo (ifc_meta), se houver
+  modo:'marco'                         // 'marco' | 'comparar'
 };
 const coord = ()=> ED.papel==='coordenador';
 
@@ -351,7 +379,7 @@ window.painelMarco = function(){
       <div class="nota">O que aparece na tela é uma prévia: o arquivo do projetista não muda. "Gerar revisão" (um IFC derivado, ex. ${esc(ED.rev?ED.rev.revisao:'R00')}-A1) chega na próxima fase.</div>
     </div>`;
 };
-window.recolher = function(sim){ $('pnMarco').style.display=sim?'none':''; $('btMarco').classList.toggle('on', !sim); };
+window.recolher = function(sim){ const c=ED.modo==='comparar'; $(c?'pnCmp':'pnMarco').style.display=sim?'none':''; $(c?'btCmp':'btMarco').classList.toggle('on', !sim); };
 window.usarM2 = function(on){ ED.usarM2=!!on; desenharMarcos(); painelMarco(); };
 window.armar = function(q){
   ED.armado = ED.armado===q ? null : q;
@@ -386,6 +414,140 @@ window.levarAoMarco = function(){
 window.desfazerOp = function(i){ ED.ops.splice(i,1); opsSalvar(); aplicarPrevia(); painelMarco(); dica('Operação desfeita.'); };
 window.enquadrar = function(){ try{ B3.enquadrar(ED.V); }catch(_){} };
 
+// ── modos ─────────────────────────────────────────────────────────────────
+window.modo = function(m){
+  if(ED.modo===m){ recolher($(m==='comparar'?'pnCmp':'pnMarco').style.display!=='none'); return; }
+  if(ED.armado) armar(ED.armado);
+  ED.modo=m;
+  $('btMarco').classList.toggle('on', m==='marco'); $('btCmp').classList.toggle('on', m==='comparar');
+  $('pnMarco').style.display = m==='marco' ? '' : 'none';
+  $('pnCmp').style.display   = m==='comparar' ? '' : 'none';
+  if(m==='comparar'){ limparMarcos(); semPrevia(); painelCmp(); if(CMP.revs==null) cmpCarregarRevs(); }
+  else { cmpVerTudo(true); aplicarPrevia(); painelMarco(); }
+};
+// O comparar olha o arquivo COMO ESTÁ: a prévia do marco sai enquanto ele estiver aberto.
+function semPrevia(){
+  const obj=ED.mod && ED.mod.model && ED.mod.model.object; if(!obj || !ED.M0) return;
+  obj.matrix.copy(ED.M0); obj.matrixWorldNeedsUpdate=true; obj.updateMatrixWorld(true);
+  try{ ED.V.fragments.update(true); }catch(_){}
+}
+
+// ── COMPARAR REVISÕES ─────────────────────────────────────────────────────
+// Mesmo motor do App (bim3d.compararRevisoes / mostrarGrupoRev — base única): aqui só
+// a tela, com espaço para a lista inteira, filtros e o relatório em CSV.
+const CMP = { revs:null, ant:null, tol:1, props:false, comp:false, res:null, tipo:'', pav:'', sel:-1, rodando:false };
+const TIPO_IC = { novo:['＋','novo'], removido:['−','removido'], deslocado:['~','mud'], modificado:['~','mud'], props:['~','mud'] };
+async function cmpCarregarRevs(){
+  CMP.revs='…'; painelCmp();
+  try{
+    const { data:revs } = await sb.from('cde_revisao_auria').select('id,revisao,recebido_em').eq('documento_id', ED.doc.id);
+    const ids=(revs||[]).filter(r=>r.id!==ED.rev.id).map(r=>r.id);
+    const { data:arqs } = ids.length ? await sb.from('cde_arquivo_auria').select('id,revisao_id,frag_status,frag_path,removido_em').in('revisao_id', ids) : { data:[] };
+    const atual=(revs||[]).find(r=>r.id===ED.rev.id), tA=atual?new Date(atual.recebido_em||0):new Date();
+    const lst=[];
+    (arqs||[]).forEach(a=>{ if(a.frag_status!=='pronto'||!a.frag_path||a.removido_em) return; const r=(revs||[]).find(x=>x.id===a.revisao_id); if(!r) return;
+      lst.push({ arq:a.id, path:a.frag_path, revisao:r.revisao||'', t:new Date(r.recebido_em||0), data:r.recebido_em?new Date(r.recebido_em).toLocaleDateString('pt-BR'):'' }); });
+    // anteriores primeiro (da mais recente para a mais antiga); posteriores, se houver, no fim
+    lst.sort((a,b)=> ((a.t<=tA)===(b.t<=tA)) ? (b.t-a.t) : ((a.t<=tA)?-1:1));
+    CMP.revs=lst; if(lst.length && !lst.some(r=>r.arq===CMP.ant)) CMP.ant=lst[0].arq;
+  }catch(e){ console.warn('revisões:', e); CMP.revs=[]; }
+  painelCmp();
+}
+function cmpFiltrados(){
+  const R=CMP.res; if(!R) return [];
+  return R.grupos.map((g,i)=>({g,i})).filter(({g})=>
+    (!CMP.tipo || (CMP.tipo==='mud' ? (g.tipo==='deslocado'||g.tipo==='modificado') : g.tipo===CMP.tipo)) && (!CMP.pav || (g.pav||'')===CMP.pav));
+}
+window.painelCmp = function(){
+  const R=CMP.res, revs=CMP.revs;
+  const lista=Array.isArray(revs)?revs:[];
+  const sRev = revs==='…' ? '<div class="vazio">Buscando revisões no CDE…</div>'
+    : lista.length ? `<select class="sel" onchange="CMP_set('ant',this.value)">${lista.map(r=>`<option value="${r.arq}" ${r.arq===CMP.ant?'selected':''}>${esc(r.revisao)} · recebida ${esc(r.data)}</option>`).join('')}</select>`
+    : '<div class="vazio">Nenhuma outra revisão deste documento com o 3D pronto.</div>';
+  let corpo='';
+  if(R){
+    const n=(t)=>R.grupos.filter(g=>t==='mud'?(g.tipo==='deslocado'||g.tipo==='modificado'):g.tipo===t).reduce((s,g)=>s+g.n,0);
+    const cx=(t,rot,q)=>`<div class="${CMP.tipo===t?'on':''}" onclick="CMP_set('tipo','${CMP.tipo===t?'':t}')"><b>${q}</b>${rot}</div>`;
+    const pavs=[...new Set(R.grupos.map(g=>g.pav||''))].sort((a,b)=>a.localeCompare(b,'pt-BR',{numeric:true}));
+    const fs=cmpFiltrados();
+    corpo=`<div class="sc">
+      <div class="lb">${esc(R.de)} → ${esc(R.para)} <span>${(R.ms/1000).toFixed(1).replace('.',',')} s · ${R.nO} × ${R.nN} peças</span></div>
+      <div class="res">${cx('novo','novas',R.nNovo)}${cx('removido','removidas',R.nRem)}${cx('mud','geometria mudada',n('mud'))}
+        ${R.props?cx('props','propriedade mudada',R.nProp):''}<div style="cursor:default"><b>${R.nIgual}</b>iguais</div></div>
+      ${R.desloc?`<div class="sc" style="margin:8px -12px 0;border-top:1px solid var(--line);border-bottom:none;padding-bottom:0">
+        <div class="lb" style="color:var(--warn)">O modelo inteiro andou <span>${R.desloc.n} de ${R.casados} peças</span></div>
+        <div class="dif" style="margin-top:0">${esc(R.de)} → ${esc(R.para)}: <b>ΔX ${fmtD(R.desloc.x)} · ΔY ${fmtD(-R.desloc.z)} · ΔZ ${fmtD(R.desloc.y)} m</b> (${fmt(R.desloc.dist,2)} m)</div>
+        <div class="nota" style="margin-top:4px">As coordenadas do arquivo mudaram entre as revisões: é o erro de XYZ que o <a href="#" onclick="modo('marco');return false" style="color:#9EC1FF">Marco</a> corrige.</div>
+        <label class="ck"><input type="checkbox" ${R.compensado?'checked':''} onchange="cmpComp(this.checked)"> Descontar esse deslocamento (ver só o que mudou de verdade)</label>
+      </div>`:''}
+      ${R.porPosicao?`<div class="nota">${R.casados?`O identificador (GlobalId) mudou entre as revisões: ${R.casados} peças casadas pela posição (mesma classe e mesma caixa).`:'Nenhuma peça casou, nem pelo GlobalId nem pela posição: as revisões parecem exportadas de jeitos diferentes.'}</div>`:''}
+    </div>
+    <div class="sc" style="border-bottom:none">
+      <div class="lb">Mudanças <span>${fs.length} de ${R.grupos.length} grupos</span></div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <select class="sel" style="flex:1" onchange="CMP_set('pav',this.value)"><option value="">Todos os pavimentos</option>${pavs.map(p=>`<option value="${esc(p)}" ${p===CMP.pav?'selected':''}>${esc(p||'sem pavimento')}</option>`).join('')}</select>
+        <button class="bt" onclick="cmpVerTudo()" title="Volta a mostrar o modelo inteiro">Ver tudo</button>
+        <button class="bt" onclick="cmpCsv()" title="Baixa a lista em planilha (CSV)">CSV</button>
+      </div>
+      ${fs.length?fs.map(({g,i})=>{ const ic=TIPO_IC[g.tipo]||['~','mud'];
+        return `<div class="grp ${CMP.sel===i?'on':''}" onclick="cmpMostrar(${i})"><span class="ic ${ic[1]}">${ic[0]}</span><div><b>${esc(g.titulo)}</b><i>${esc([g.pav||'sem pavimento', g.detalhe].filter(Boolean).join(' · '))}</i></div></div>`; }).join('')
+        : `<div class="vazio" style="margin-top:8px">${R.grupos.length?'Nada com esse filtro.':'Nenhuma diferença: as duas revisões têm as mesmas peças, na mesma posição.'}</div>`}
+      <div class="leg"><span><i style="background:#34D399"></i>nova</span><span><i style="background:rgba(231,76,60,.6)"></i>removida (da ${esc(R.de)})</span><span><i style="background:#E8960A"></i>mudou</span><span><i style="background:#CBD5E1;opacity:.6"></i>posição antiga</span></div>
+    </div>`;
+  }
+  $('pnCmp').innerHTML=`
+    <div class="hd">⇄ Comparar revisões <small>${esc(ED.rev?ED.rev.revisao:'')}</small><button class="rec" title="Recolher o painel" onclick="recolher(true)">▸</button></div>
+    <div class="sc">
+      <div class="lb">Comparar ${esc(ED.rev?ED.rev.revisao:'')} com <span>só leitura</span></div>
+      ${sRev}
+      <div class="lb" style="margin-top:10px">O que comparar</div>
+      <div class="pills"><button class="pill on" title="Sempre: peças novas, removidas e com geometria mudada">Geometria</button><button class="pill ${CMP.props?'on':''}" onclick="CMP_set('props',${!CMP.props})" title="Lê as propriedades (Psets) das duas revisões — mais lento em modelo grande">Propriedades</button>
+        <span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px">tolerância <input class="num" type="number" min="0" max="50" step="0.5" value="${CMP.tol}" onchange="CMP_set('tol',Math.max(0,+this.value||0))"> cm</span></div>
+      <div class="acoes"><button class="bt p" onclick="cmpRodar()" ${(!lista.length||CMP.rodando)?'disabled':''}>${CMP.rodando?'Comparando…':(R?'Comparar de novo':'Comparar')}</button></div>
+      <div class="nota">Peças casadas pelo identificador do IFC (GlobalId); se ele mudou entre as revisões, pela posição. Clique num grupo para ver só aquelas peças: a revisão antiga aparece como fantasma.</div>
+    </div>${corpo}`;
+};
+window.cmpComp = function(v){ CMP.comp=!!v; cmpRodar(); };
+window.CMP_set = function(k,v){ CMP[k]=v; if(k==='ant') CMP.comp=false; if(k==='ant'||k==='tol'||k==='props'){ CMP.res=null; CMP.sel=-1; CMP.tipo=''; CMP.pav=''; } painelCmp(); };
+window.cmpRodar = async function(){
+  const ant=(CMP.revs||[]).find(r=>r.arq===CMP.ant); if(!ant||CMP.rodando||!ED.mod) return;
+  CMP.rodando=true; CMP.res=null; CMP.sel=-1; CMP.tipo=''; CMP.pav=''; painelCmp();
+  try{
+    await cmpVerTudo(true);
+    dica('Abrindo '+ant.revisao+'…', 60000);
+    await B3.abrirRevisaoAntiga(ED.V, { id:ant.arq, nome:ED.doc.codigo, revisao:ant.revisao, url:()=>cdeUrl(ant.path) });
+    const r=await B3.compararRevisoes(ED.V, 0, { tol:CMP.tol/100, props:CMP.props, compensar:CMP.comp });
+    if(r.erro) dica(r.erro, 6000);
+    else { CMP.res={ ...r, de:ant.revisao, para:ED.rev.revisao, props:CMP.props };
+      dica(`${ant.revisao} → ${ED.rev.revisao}: ${r.nNovo} nova(s), ${r.nRem} removida(s), ${r.nAlt} com geometria mudada${CMP.props?', '+r.nProp+' com propriedade mudada':''}.`, 6000); }
+  }catch(e){ dica('Não comparou: '+(e.message||e), 8000); }
+  CMP.rodando=false; painelCmp();
+};
+window.cmpMostrar = async function(i){
+  const g=CMP.res && CMP.res.grupos[i]; if(!g) return;
+  CMP.sel=i; painelCmp();
+  try{ await B3.mostrarGrupoRev(ED.V, 0, g); }catch(e){ dica('Não mostrou: '+(e.message||e)); }
+};
+window.cmpVerTudo = async function(quieto){
+  if(!ED.V) return; CMP.sel=-1;
+  try{ await B3.limparDestaqueCategoria(ED.V); }catch(_){}
+  try{ await B3.limparPeDireito(ED.V); }catch(_){}   // tira o fantasma da revisão antiga e as cores
+  if(!quieto){ painelCmp(); try{ B3.enquadrar(ED.V); }catch(_){} }
+};
+window.cmpCsv = function(){
+  const R=CMP.res; if(!R) return;
+  const TIPO={ novo:'Nova', removido:'Removida', deslocado:'Deslocada', modificado:'Geometria mudada', props:'Propriedade mudada' };
+  const q=(v)=>{ const t=String(v==null?'':v); return /[;"\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t; };
+  const linhas=[['Documento','De','Para','Mudança','Classe','Pavimento','Quantidade','Deslocamento máx. (m)','Detalhe'].join(';')];
+  if(R.desloc) linhas.push([ED.doc.codigo, R.de, R.para, 'Modelo inteiro deslocado'+(R.compensado?' (descontado na comparação)':''), '', '', R.desloc.n,
+    String(Math.round(R.desloc.dist*1000)/1000).replace('.',','), 'ΔX '+fmtD(R.desloc.x)+' · ΔY '+fmtD(-R.desloc.z)+' · ΔZ '+fmtD(R.desloc.y)+' m'].map(q).join(';'));
+  cmpFiltrados().forEach(({g})=> linhas.push([ED.doc.codigo, R.de, R.para, TIPO[g.tipo]||g.tipo, g.rot, g.pav||'', g.n,
+    (g.tipo==='deslocado'||g.tipo==='modificado')?String(Math.round(g.maxDesl*1000)/1000).replace('.',','):'', g.detalhe||''].map(q).join(';')));
+  const blob=new Blob(['\ufeff'+linhas.join('\r\n')], { type:'text/csv;charset=utf-8' });
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`comparacao_${ED.doc.codigo}_${R.de}_${R.para}.csv`; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+};
+
 // ── clique no 3D ──────────────────────────────────────────────────────────
 async function aoSelecionar(V, ev){
   if(!ED.armado) return;
@@ -415,7 +577,7 @@ async function iniciar(){
   if(!perfil || perfil.role!=='analista'){ parar('O editor de modelos é da coordenação (analista).<br><a href="./" style="color:#9EC1FF">Voltar</a>'); return; }
   ED.user={ id:session.user.id, nome:perfil.nome||session.user.email };
   const arqId=new URLSearchParams(location.search).get('arq');
-  if(!arqId){ parar('Abra o editor pelo App: clique com o botão direito no modelo → "Editar modelo ↗".'); return; }
+  if(!arqId){ parar('Abra o editor pelo App (botão direito no modelo → "Editar modelo ↗") ou pelo CDE (⋮ do modelo → "Comparar revisões IFC ↗").'); return; }
   const { data:arq } = await sb.from('cde_arquivo_auria').select('id,nome,revisao_id,frag_status,frag_path,ifc_meta,removido_em').eq('id',arqId).maybeSingle();
   if(!arq || arq.removido_em){ parar('Modelo não encontrado (ou você não tem acesso).'); return; }
   if(arq.frag_status!=='pronto' || !arq.frag_path){ parar('Este modelo ainda está sendo convertido para o 3D. Tente de novo em alguns minutos.'); return; }
@@ -445,8 +607,9 @@ async function iniciar(){
     await B3.carregar(ED.V, [{ id:arq.id, nome:doc.codigo, url:()=>cdeUrl(arq.frag_path) }], (t)=>dica(t, 60000));
   }catch(e){ dica('Não abriu o modelo: '+(e.message||e), 10000); return; }
   ED.mod=ED.V.modelos[0];
-  if(ED.ops.length) aplicarPrevia(); else desenharMarcos();
   quadroMarcos();
+  if(new URLSearchParams(location.search).get('modo')==='comparar'){ modo('comparar'); dica('Modelo aberto. Escolha a revisão e clique em Comparar.', 6000); window._ED=ED; return; }
+  if(ED.ops.length) aplicarPrevia(); else desenharMarcos();
   window._ED=ED;   // depuração
   dica(ED.marco ? 'Modelo aberto. Marque o M1 no mesmo ponto físico do marco.' : (coord()?'Modelo aberto. Cadastre o marco do empreendimento (do BEP) no painel.':'Modelo aberto. O marco do empreendimento ainda não foi cadastrado pelo coordenador.'), 6000);
 }
