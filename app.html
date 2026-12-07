@@ -3542,7 +3542,7 @@ async function carregarGeoCamada(L, manter){
     // 1) o próprio par
     const d0=de(bid,pid);
     if(d0){
-      _geoPor(L,G(d0),'par');
+      _geoPor(L,G(d0),d0.origem==='auto'?'auto':'par'); L._encInfo=d0.origem==='auto'?(d0.auto_info||null):null;
       const t=(v,w)=>v!=null&&Math.abs(+v-w)>1.5;
       L._geoFolha=t(d0.base_w,b.w)||t(d0.base_h,b.h)||t(d0.w,l.w)||t(d0.h,l.h);
       if(d0.base_w==null && !APP_RO) sb.from('camada_par_auria').update({ base_w:b.w, base_h:b.h, w:l.w, h:l.h }).eq('empreendimento_id',emp).eq('base_id',bid).eq('prancha_id',pid).is('base_w',null).then(()=>{},()=>{});
@@ -3567,10 +3567,11 @@ async function carregarGeoCamada(L, manter){
     } else if(legado && !_geoSa(legado)) legado=null;
     // 5) par das mesmas disciplinas no pavimento vizinho (item 152)
     if(!manter && B.prancha.cde_documento_id && L.prancha.cde_documento_id && typeof icVizinhoGeo==='function' && !legado){
-      const v=await icVizinhoGeo(B.prancha.cde_documento_id, L.prancha.cde_documento_id, b, l); if(v) return _geoPor(L,v.g,'viz');
+      const v=await icVizinhoGeo(B.prancha.cde_documento_id, L.prancha.cde_documento_id, b, l); if(v){ _geoPor(L,v.g,'viz'); encAgendar(L); return; }
     }
   }catch(e){ console.warn('carregarGeoCamada:',e.message||e); }
   semPar();
+  if(!manter && L._geo==='novo') encAgendar(L);   // item 213b: encaixe pelo desenho (assíncrono)
 }
 // Sobrepostas que ainda estão na posição de outra base: busca o par com a base atual.
 async function geoConferirBase(manter){
@@ -3579,6 +3580,228 @@ async function geoConferirBase(manter){
 }
 const GEO_TXT={ par:'Alinhada com esta base.', inverso:'Alinhamento calculado pelo par contrário. Confira.', via:'Alinhamento calculado por outra prancha. Confira.', herdado:'Posição trazida de outra base. Confira.', viz:'Alinhada como o pavimento vizinho. Confira.', novo:'Ainda não alinhada com esta base.' };
 function geoConfirmar(i){ const L=LAYERS[i]; if(!L||i<=0) return; salvarEstadoCamada(L,'par'); rvAviso('Alinhamento salvo para este par.'); if($('rvCamWin')) rvCamWin(i); }
+// ═══ Item 213b: encaixe automático de prancha sobre prancha (imagem + vetores) ═══
+// Etapa 1 (imagem): correlação por FFT num Web Worker — acha giro (0/90/180/270) e posição
+//   com a escala dada pelas calibragens (ou candidatas do carimbo), e confere se a escala
+//   dada VENCE as vizinhas (×2/3, ×1,5, ×½, ×2) — senão a escala informada está errada.
+// Etapa 2 (vetores): quinas das linhas escuras do PDF; cada quina da sobreposta procura a
+//   da base num raio 10→6→3→1,5 pt e ajusta semelhança (escala única) descartando 30% piores.
+// Saída em pontos da folha (mesma conta do _geoT): sobre(pt) → base(pt) = {a,b,x,y}.
+const ENC={ PXB:0.25, RPX:1, LIM:{ raz:1.15, quinas:12, erroCm:3, escala:0.015, contraste:2 }, _w:null, _n:0, _cb:new Map() };
+function _encWorkerSrc(){
+  const tw=new Map();
+  function tab(n){ let t=tw.get(n); if(t) return t; const c=new Float64Array(n/2), s=new Float64Array(n/2), r=new Uint32Array(n);
+    for(let i=0;i<n/2;i++){ c[i]=Math.cos(2*Math.PI*i/n); s[i]=Math.sin(2*Math.PI*i/n); }
+    for(let i=0,j=0;i<n;i++){ r[i]=j; let b=n>>1; while(j&b){ j^=b; b>>=1; } j|=b; }
+    t={c,s,r}; tw.set(n,t); return t; }
+  function fft1(re,im,n,inv){ const {c,s,r}=tab(n);
+    for(let i=0;i<n;i++){ const j=r[i]; if(j>i){ let t=re[i]; re[i]=re[j]; re[j]=t; t=im[i]; im[i]=im[j]; im[j]=t; } }
+    for(let len=2;len<=n;len<<=1){ const h=len>>1, st=n/len;
+      for(let i=0;i<n;i+=len) for(let k=0;k<h;k++){ const wr=c[k*st], wi=inv?s[k*st]:-s[k*st], a=i+k, b=a+h;
+        const xr=re[b]*wr-im[b]*wi, xi=re[b]*wi+im[b]*wr; re[b]=re[a]-xr; im[b]=im[a]-xi; re[a]+=xr; im[a]+=xi; } } }
+  function fft2(R,I,N,inv){ const re=new Float64Array(N), im=new Float64Array(N);
+    for(let y=0;y<N;y++){ const o=y*N; for(let x=0;x<N;x++){ re[x]=R[o+x]; im[x]=I[o+x]; } fft1(re,im,N,inv); for(let x=0;x<N;x++){ R[o+x]=re[x]; I[o+x]=im[x]; } }
+    for(let x=0;x<N;x++){ for(let y=0;y<N;y++){ re[y]=R[y*N+x]; im[y]=I[y*N+x]; } fft1(re,im,N,inv); for(let y=0;y<N;y++){ R[y*N+x]=re[y]; I[y*N+x]=im[y]; } } }
+  // redimensiona: reduzir = média de área (INTER_AREA); ampliar = bilinear
+  function area(a,w,h,r){ if(Math.abs(r-1)<1e-6) return {a:a.slice(),w,h};
+    const ow=Math.max(1,Math.round(w*r)), oh=Math.max(1,Math.round(h*r));
+    if(r>1){ const o=new Float32Array(ow*oh); for(let y=0;y<oh;y++){ const sy=Math.min(h-1,Math.max(0,(y+.5)/r-.5)), y0=Math.floor(sy), y1=Math.min(h-1,y0+1), fy=sy-y0;
+        for(let x=0;x<ow;x++){ const sx=Math.min(w-1,Math.max(0,(x+.5)/r-.5)), x0=Math.floor(sx), x1=Math.min(w-1,x0+1), fx=sx-x0;
+          o[y*ow+x]=(a[y0*w+x0]*(1-fx)+a[y0*w+x1]*fx)*(1-fy)+(a[y1*w+x0]*(1-fx)+a[y1*w+x1]*fx)*fy; } } return {a:o,w:ow,h:oh}; }
+    const pesos=(n,on)=>{ const k=n/on, L=[]; for(let j=0;j<on;j++){ const a0=j*k, a1=(j+1)*k, it=[]; for(let i=Math.floor(a0);i<Math.min(n,Math.ceil(a1));i++){ const p=Math.min(a1,i+1)-Math.max(a0,i); if(p>0) it.push(i,p/k); } L.push(it); } return L; };
+    const px=pesos(w,ow), py=pesos(h,oh), t=new Float32Array(ow*h), o=new Float32Array(ow*oh);
+    for(let y=0;y<h;y++){ const s=y*w, d=y*ow; for(let j=0;j<ow;j++){ const it=px[j]; let v=0; for(let q=0;q<it.length;q+=2) v+=a[s+it[q]]*it[q+1]; t[d+j]=v; } }
+    for(let j=0;j<oh;j++){ const it=py[j], d=j*ow; for(let q=0;q<it.length;q+=2){ const s=it[q]*ow, p=it[q+1]; for(let x=0;x<ow;x++) o[d+x]+=t[s+x]*p; } }
+    return {a:o,w:ow,h:oh}; }
+  // giro k×90° HORÁRIO
+  function gira(m,k){ const {a,w,h}=m; if(!k) return m; const o=new Float32Array(w*h);
+    if(k===1){ for(let y=0;y<h;y++) for(let x=0;x<w;x++) o[x*h+(h-1-y)]=a[y*w+x]; return {a:o,w:h,h:w}; }
+    if(k===2){ for(let y=0;y<h;y++) for(let x=0;x<w;x++) o[(h-1-y)*w+(w-1-x)]=a[y*w+x]; return {a:o,w,h}; }
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++) o[(w-1-x)*h+y]=a[y*w+x]; return {a:o,w:h,h:w}; }
+  function borra(m,s){ const {w,h}=m, a=m.a, R=Math.ceil(s*3), k=new Float64Array(2*R+1); let z=0; for(let i=-R;i<=R;i++){ k[i+R]=Math.exp(-i*i/(2*s*s)); z+=k[i+R]; } for(let i=0;i<k.length;i++) k[i]/=z;
+    const t=new Float32Array(w*h), o=new Float32Array(w*h);
+    for(let y=0;y<h;y++){ const r=y*w; for(let x=0;x<w;x++){ let v=0; for(let i=-R;i<=R;i++){ let xx=x+i; xx=xx<0?-xx-1:xx>=w?2*w-xx-1:xx; v+=a[r+Math.min(w-1,Math.max(0,xx))]*k[i+R]; } t[r+x]=v; } }
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++){ let v=0; for(let i=-R;i<=R;i++){ let yy=y+i; yy=yy<0?-yy-1:yy>=h?2*h-yy-1:yy; v+=t[Math.min(h-1,Math.max(0,yy))*w+x]*k[i+R]; } o[y*w+x]=v; }
+    let me=0; for(let i=0;i<o.length;i++) me+=o[i]; me/=o.length; let e=0; for(let i=0;i<o.length;i++){ o[i]-=me; e+=o[i]*o[i]; }
+    return {a:o,w,h,e}; }
+  const p2=n=>{ let N=1; while(N<n) N<<=1; return N; };
+  function espectro(m,N){ const R=new Float32Array(N*N), I=new Float32Array(N*N); for(let y=0;y<m.h;y++) R.set(m.a.subarray(y*m.w,(y+1)*m.w),y*N); fft2(R,I,N,false); return {R,I}; }
+  // pico e 2º pico (fora de Rx px) de um mapa de correlação
+  function pico(C,N,nz,Rx){ const des=v=>v<N/2?v:v-N; let b=-1e9, bi=0; for(let i=0;i<N*N;i++) if(C[i]>b){ b=C[i]; bi=i; }
+    const py=Math.floor(bi/N), pxx=bi%N; let s2=-1e9;
+    for(let y=0;y<N;y++){ let dyy=Math.abs(y-py); dyy=Math.min(dyy,N-dyy); const fora=dyy>Rx, o=y*N;
+      for(let x=0;x<N;x++){ if(!fora){ let dxx=Math.abs(x-pxx); dxx=Math.min(dxx,N-dxx); if(dxx<=Rx) continue; } if(C[o+x]>s2) s2=C[o+x]; } }
+    return { p1:b/nz, p2:s2/nz, dx:des(pxx), dy:des(py) }; }
+  // correlação de DUAS imagens reais (já borradas) numa FFT só: E1 na parte real, E2 na imaginária
+  function corr2(FA,eA,E1,E2,N,Rx){ const R=new Float32Array(N*N), I=new Float32Array(N*N);
+    for(let y=0;y<E1.h;y++) R.set(E1.a.subarray(y*E1.w,(y+1)*E1.w),y*N); if(E2) for(let y=0;y<E2.h;y++) I.set(E2.a.subarray(y*E2.w,(y+1)*E2.w),y*N);
+    fft2(R,I,N,false); const WR=new Float32Array(N*N), WI=new Float32Array(N*N);
+    for(let y=0;y<N;y++){ const ym=(N-y)%N; for(let x=0;x<N;x++){ const i=y*N+x, j=ym*N+(N-x)%N, zr=R[i], zi=I[i], mr=R[j], mi=I[j], ar=FA.R[i], ai=FA.I[i];
+      const x1r=(zr+mr)/2, x1i=(zi-mi)/2, x2r=(zi+mi)/2, x2i=-(zr-mr)/2;
+      const p1r=ar*x1r+ai*x1i, p1i=ai*x1r-ar*x1i, p2r=ar*x2r+ai*x2i, p2i=ai*x2r-ar*x2i;
+      WR[i]=p1r-p2i; WI[i]=p1i+p2r; } }
+    fft2(WR,WI,N,true);
+    const r=[pico(WR,N,N*N*Math.sqrt(eA*E1.e)+1e-12,Rx)]; if(E2) r.push(pico(WI,N,N*N*Math.sqrt(eA*E2.e)+1e-12,Rx)); return r; }
+  // E = sobreposta desenhada a RPX·fr; cada escala f é tirada dela por redimensionamento
+  function busca(d){ const t0=Date.now();
+    // um nível de resolução: base borrada + seu espectro; E de cada escala sai da sobreposta desenhada a RPX·fr
+    const nivel=(PX,Fs)=>{ const sg=6*PX, Ab=borra(area(d.A.a,d.A.w,d.A.h,PX/d.RPX),sg), lado=f=>Math.ceil(Math.max(d.E.w,d.E.h)*f/d.fr*PX/d.RPX)+2;
+      const N=p2(Math.max(Ab.w,Ab.h)+Math.max(...Fs.map(lado))); return { PX, sg, Rx:Math.round(80*PX), Ab, N, FA:espectro(Ab,N) }; };
+    const roda=(L,f,ks,cand,res)=>{ const e=area(d.E.a,d.E.w,d.E.h,f/d.fr*L.PX/d.RPX);
+      for(let i=0;i<ks.length;i+=2){ const E1=borra(gira(e,ks[i]),L.sg), E2=ks[i+1]!=null?borra(gira(e,ks[i+1]),L.sg):null;
+        corr2(L.FA,L.Ab.e,E1,E2,L.N,L.Rx).forEach((c,j)=>{ const Ej=j?E2:E1, k=ks[i+j]; res.push(Object.assign(c,{ f, k, cand, w:k%2?Ej.h:Ej.w, h:k%2?Ej.w:Ej.h })); }); } };
+    // 1) escalas candidatas × 4 giros, a 0,25 px/pt → giro, posição e folga
+    const Fc=d.F.filter((f,i)=>d.cand[i]), L1=nivel(d.PX,Fc), res=[];
+    Fc.forEach(f=>roda(L1,f,[0,1,2,3],true,res));
+    const bc=res.slice().sort((x,y)=>y.p1-x.p1)[0], PX=d.PX;
+    const outroGiro=Math.max(-1,...res.filter(r=>r.f===bc.f&&r.k!==bc.k).map(r=>r.p1)), raz=bc.p1/Math.max(bc.p2,outroGiro,1e-9);
+    // 2) a escala informada tem de vencer as vizinhas (×2/3, ×1,5, ×½, ×2), no giro vencedor, a metade da resolução
+    const Fv=d.F.filter((f,i)=>!d.cand[i]), rv=[]; let razEsc=9, top=res;
+    if(Fv.length){ const L2=nivel(d.PX/2,[bc.f,...Fv]); [bc.f,...Fv].forEach((f,i)=>roda(L2,f,[bc.k],i===0,rv));
+      const inf=rv.find(r=>r.cand), nc=rv.filter(r=>!r.cand).sort((x,y)=>y.p1-x.p1); razEsc=inf.p1/Math.max(nc[0].p1,1e-9); top=rv; }
+    const k=bc.k, s=bc.f, w=bc.w/PX, h=bc.h/PX;   // w,h = sobreposta escalada ANTES do giro (pt da base)
+    const T= k===0?{a:s,b:0,x:0,y:0} : k===1?{a:0,b:s,x:h,y:0} : k===2?{a:-s,b:0,x:w,y:h} : {a:0,b:-s,x:0,y:w};
+    T.x+=bc.dx/PX; T.y+=bc.dy/PX;
+    top=top.slice().sort((x,y)=>y.p1-x.p1);
+    return { T, f:bc.f, k, raz, razEsc, escOk: razEsc>1, pico:bc.p1, venc:{ f:top[0].f, k:top[0].k, p:top[0].p1 }, top:top.slice(0,6).map(r=>[+r.f.toFixed(3),r.k,+r.p1.toFixed(4)]), N:L1.N, ms:Date.now()-t0 }; }
+  // ── etapa 2: vetores
+  const ap=(T,x,y)=>[T.a*x-T.b*y+T.x, T.b*x+T.a*y+T.y];
+  function grade(V,c){ const G=new Map(); for(let i=0;i<V.length;i+=2){ const k=Math.floor(V[i]/c)*1e6+Math.floor(V[i+1]/c); const a=G.get(k); if(a) a.push(i); else G.set(k,[i]); } return {G,c}; }
+  function perto(gr,V,x,y,r){ const {G,c}=gr, cx=Math.floor(x/c), cy=Math.floor(y/c); let b=-1, bd=r*r;
+    for(let i=cx-1;i<=cx+1;i++) for(let j=cy-1;j<=cy+1;j++){ const a=G.get(i*1e6+j); if(!a) continue; for(const q of a){ const dx=V[q]-x, dy=V[q+1]-y, d=dx*dx+dy*dy; if(d<bd){ bd=d; b=q; } } }
+    return b<0?null:[b,Math.sqrt(bd)]; }
+  function semel(P,Q){ const n=P.length/2; let px=0,py=0,qx=0,qy=0; for(let i=0;i<n;i++){ px+=P[2*i]; py+=P[2*i+1]; qx+=Q[2*i]; qy+=Q[2*i+1]; } px/=n; py/=n; qx/=n; qy/=n;
+    let sr=0, si=0, sp=0; for(let i=0;i<n;i++){ const ux=P[2*i]-px, uy=P[2*i+1]-py, vx=Q[2*i]-qx, vy=Q[2*i+1]-qy; sr+=vx*ux+vy*uy; si+=vy*ux-vx*uy; sp+=ux*ux+uy*uy; }
+    const a=sr/sp, b=si/sp; return { a, b, x:qx-(a*px-b*py), y:qy-(b*px+a*py) }; }
+  function casa(gr,VB,VS,T,r,coleta){ let n=0; const P=[],Q=[],D=[];
+    for(let i=0;i<VS.length;i+=2){ const [x,y]=ap(T,VS[i],VS[i+1]), m=perto(gr,VB,x,y,r); if(!m) continue; n++; if(coleta){ P.push(VS[i],VS[i+1]); Q.push(VB[m[0]],VB[m[0]+1]); D.push(m[1]); } }
+    return {n,P,Q,D}; }
+  const inv=T=>{ const q=T.a*T.a+T.b*T.b, a=T.a/q, b=-T.b/q; return { a, b, x:-(a*T.x-b*T.y), y:-(b*T.x+a*T.y) }; };
+  // casa SEMPRE da folha com mais quinas para a com menos: o acaso depende da densidade do alvo,
+  // e assim o resultado é o mesmo nos dois sentidos (ARQ sobre EST = EST sobre ARQ)
+  function vet(d){ if(d.VS.length<d.VB.length){ const r=vet1({ VB:d.VS, VS:d.VB, T:inv(d.T) }), s=Math.hypot(d.T.a,d.T.b);
+      return Object.assign(r,{ T:inv(r.T), s:1/r.s, med:r.med*s, troca:true }); }
+    return vet1(d); }
+  function vet1(d){ const t0=Date.now(), VB=d.VB, VS=d.VS; let T=d.T;
+    for(const r of [10,6,6,3,3,1.5,1.5,1.5]){ const gr=grade(VB,r), m=casa(gr,VB,VS,T,r,true); if(m.n<12) break;
+      let Tn=semel(m.P,m.Q); const res=m.D.map((_,i)=>{ const [x,y]=ap(Tn,m.P[2*i],m.P[2*i+1]); return Math.hypot(x-m.Q[2*i],y-m.Q[2*i+1]); });
+      const lim=res.slice().sort((x,y)=>x-y)[Math.floor(res.length*0.7)], P=[],Q=[]; res.forEach((v,i)=>{ if(v<=lim){ P.push(m.P[2*i],m.P[2*i+1]); Q.push(m.Q[2*i],m.Q[2*i+1]); } });
+      if(P.length>=6) T=semel(P,Q); }
+    const gr=grade(VB,1.5), m=casa(gr,VB,VS,T,1.5,true), D=m.D.slice().sort((x,y)=>x-y), med=D.length?D[D.length>>1]:99;
+    const acaso=[[20,0],[-20,0],[0,20],[0,-20],[14,14],[-14,-14]].map(([dx,dy])=>casa(gr,VB,VS,{a:T.a,b:T.b,x:T.x+dx,y:T.y+dy},1.5,false).n);
+    const am=acaso.reduce((x,y)=>x+y,0)/acaso.length;
+    return { T, n:m.n, med, contraste:m.n/Math.max(am,1), s:Math.hypot(T.a,T.b), ms:Date.now()-t0 }; }
+  self.onmessage=e=>{ const d=e.data; try{ const r=d.cmd==='busca'?busca(d):vet(d); self.postMessage({id:d.id,r}); }catch(err){ self.postMessage({id:d.id,erro:String(err&&err.message||err)}); } };
+}
+function _encW(){ if(ENC._w) return ENC._w;
+  const u=URL.createObjectURL(new Blob(['('+_encWorkerSrc.toString()+')()'],{type:'text/javascript'}));
+  const w=new Worker(u); w.onmessage=e=>{ const c=ENC._cb.get(e.data.id); if(!c) return; ENC._cb.delete(e.data.id); e.data.erro?c[1](new Error(e.data.erro)):c[0](e.data.r); };
+  w.onerror=e=>{ ENC._cb.forEach(c=>c[1](new Error(e.message||'worker'))); ENC._cb.clear(); ENC._w=null; };
+  return ENC._w=w; }
+function _encPede(msg,tr){ return new Promise((ok,ko)=>{ const id=++ENC._n; ENC._cb.set(id,[ok,ko]); _encW().postMessage(Object.assign({id},msg),tr||[]); }); }
+// folha em tinta (0 = papel, 1 = preto) na resolução pedida
+async function encRaster(page,px){
+  const vp=page.getViewport({scale:px}), c=document.createElement('canvas'); c.width=Math.ceil(vp.width); c.height=Math.ceil(vp.height);
+  const x=c.getContext('2d',{willReadFrequently:true}); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height);
+  await page.render({ canvasContext:x, viewport:vp, annotationMode:0 }).promise;
+  const d=x.getImageData(0,0,c.width,c.height).data, n=c.width*c.height, a=new Float32Array(n);
+  for(let i=0;i<n;i++) a[i]=(255-(d[4*i]*0.299+d[4*i+1]*0.587+d[4*i+2]*0.114))/255;
+  const r={ a, w:c.width, h:c.height }; c.width=c.height=0; return r; }
+// quinas das linhas ESCURAS (cinza claro = hachura/piso fica fora; traço < 4 pt = texto desenhado/hachura miúda)
+async function encQuinas(page){
+  if(page._encVx) return page._encVx;
+  const vp=page.getViewport({scale:1}), ol=await page.getOperatorList(), O=pdfjsLib.OPS, pilha=[], vis=new Map(), out=[];
+  const mul=(m,n)=>[m[0]*n[0]+m[2]*n[1],m[1]*n[0]+m[3]*n[1],m[0]*n[2]+m[2]*n[3],m[1]*n[2]+m[3]*n[3],m[0]*n[4]+m[2]*n[5]+m[4],m[1]*n[4]+m[3]*n[5]+m[5]];
+  const lum=a=>{ if(!a) return 0; if(typeof a==='string'){ const h=a.replace('#',''); return (parseInt(h.slice(0,2),16)+parseInt(h.slice(2,4),16)+parseInt(h.slice(4,6),16))/765; } return (+a[0]+ +a[1]+ +a[2])/765; };
+  let M=vp.transform.slice(), sc=0, fc=0, seg=[];
+  const P=(x,y)=>[M[0]*x+M[2]*y+M[4], M[1]*x+M[3]*y+M[5]];
+  const pinta=(l)=>{ if(l<=0.6) for(const s of seg){ if(Math.hypot(s[2]-s[0],s[3]-s[1])<4) continue; for(const [x,y] of [[s[0],s[1]],[s[2],s[3]]]){ const k=Math.round(x*2)+','+Math.round(y*2); if(!vis.has(k)){ vis.set(k,1); out.push(x,y); } } } seg=[]; };
+  for(let i=0;i<ol.fnArray.length;i++){ const f=ol.fnArray[i], a=ol.argsArray[i];
+    if(f===O.save) pilha.push([M,sc,fc]); else if(f===O.restore){ const p=pilha.pop(); if(p){ M=p[0]; sc=p[1]; fc=p[2]; } }
+    else if(f===O.transform) M=mul(M,a);
+    else if(f===O.paintFormXObjectBegin){ pilha.push([M,sc,fc]); if(a&&a[0]) M=mul(M,a[0]); } else if(f===O.paintFormXObjectEnd){ const p=pilha.pop(); if(p){ M=p[0]; sc=p[1]; fc=p[2]; } }
+    else if(f===O.setStrokeRGBColor) sc=lum(a); else if(f===O.setFillRGBColor) fc=lum(a);
+    else if(f===O.setStrokeGray) sc=+a[0]>1?+a[0]/255:+a[0]; else if(f===O.setFillGray) fc=+a[0]>1?+a[0]/255:+a[0];
+    else if(f===O.constructPath){ const os=a[0], c=a[1]; let k=0, cur=null, ini=null;
+      for(const o of os){
+        if(o===O.moveTo){ cur=P(c[k],c[k+1]); ini=cur; k+=2; }
+        else if(o===O.lineTo){ const q=P(c[k],c[k+1]); if(cur) seg.push([cur[0],cur[1],q[0],q[1]]); cur=q; k+=2; }
+        else if(o===O.curveTo){ cur=P(c[k+4],c[k+5]); k+=6; } else if(o===O.curveTo2||o===O.curveTo3){ cur=P(c[k+2],c[k+3]); k+=4; }
+        else if(o===O.closePath){ if(cur&&ini) seg.push([cur[0],cur[1],ini[0],ini[1]]); cur=ini; }
+        else if(o===O.rectangle){ const x=c[k],y=c[k+1],w=c[k+2],h=c[k+3], p=[P(x,y),P(x+w,y),P(x+w,y+h),P(x,y+h)]; for(let j=0;j<4;j++){ const u=p[j], v=p[(j+1)%4]; seg.push([u[0],u[1],v[0],v[1]]); } cur=ini=p[0]; k+=4; } } }
+    else if(f===O.stroke||f===O.closeStroke) pinta(sc);
+    else if(f===O.fill||f===O.eoFill) pinta(fc);
+    else if(f===O.fillStroke||f===O.eoFillStroke||f===O.closeFillStroke||f===O.closeEOFillStroke) pinta(Math.min(sc,fc));
+    else if(f===O.endPath) seg=[]; }
+  return page._encVx=Float32Array.from(out); }
+// escalas escritas na folha ("ESCALA 1:50", "ESC. 1/75") → denominadores
+async function encEscalasTexto(page){
+  try{ const tc=await page.getTextContent(), t=tc.items.map(i=>i.str).join(' '), s=new Set();
+    for(const m of t.matchAll(/ESC(?:ALA)?\.?\s*:?\s*1\s*[:\/]\s*(\d{2,4})(?!\d)/gi)){ const n=+m[1]; if(n>=20&&n<=1000) s.add(n); }
+    return [...s]; }catch(_){ return []; } }
+// motor: candidatas = fatores sobre→base aceitáveis (das calibragens ou do carimbo); mb = m por pt da base (para cm)
+async function encMotor(pB,pS,cands,mb,log){
+  const t0=Date.now(), F=[], cand=[], add=(f,c)=>{ if(f<0.2||f>5) return; const j=F.findIndex(x=>Math.abs(x/f-1)<0.01); if(j<0){ F.push(f); cand.push(c); } else if(c) cand[j]=true; };
+  cands.forEach(f=>add(f,true)); cands.forEach(f=>[2/3,1.5,0.5,2].forEach(v=>add(f*v,false)));
+  // desenha a 1 px/pt e reduz pela média: o pdf.js engrossa linha fina até ~1 px, e em resolução baixa a hachura dominaria
+  const RPX=ENC.RPX, fr=1, A=await encRaster(pB,RPX), E=await encRaster(pS,RPX), t1=Date.now();
+  const im=await _encPede({ cmd:'busca', A, E, F, cand, PX:ENC.PXB, RPX, fr },[A.a.buffer,E.a.buffer]);
+  const r={ im, tRender:t1-t0 }; if(log) log('imagem',r);
+  if(!im.escOk) return Object.assign(r,{ ok:false, motivo:'escala', venc:im.venc });
+  if(im.raz<ENC.LIM.raz) return Object.assign(r,{ ok:false, motivo:'imagem' });
+  const VB=await encQuinas(pB), VS=await encQuinas(pS), t2=Date.now();
+  const v=await _encPede({ cmd:'vet', VB:VB.slice(), VS:VS.slice(), T:im.T });
+  Object.assign(r,{ v, tQuinas:t2-t1-im.ms, nB:VB.length/2, nS:VS.length/2, erroCm:v.med*(mb||0.3528e-3*50)*100, desvio:v.s/im.f-1, ms:Date.now()-t0 });
+  const L=ENC.LIM; r.ok= v.n>=L.quinas && r.erroCm<=L.erroCm && Math.abs(r.desvio)<=L.escala && v.contraste>=L.contraste;
+  if(!r.ok) r.motivo='vetores'; r.T=v.T; return r; }
+GEO_TXT.auto='Encaixada pelo desenho (automático). Confira.';
+const _encFmt=(v,d=1)=>String(+(+v).toFixed(d)).replace('.',',');
+function _encSelo(L){ return L&&L._geo==='auto'&&L._encInfo&&L._encInfo.erro_cm!=null ? ' Erro medido ≈ '+_encFmt(L._encInfo.erro_cm)+' cm.' : ''; }
+// Escala de cada prancha (m por pt): a calibragem da trena (da página; senão a geral).
+// Sem calibragem: escalas escritas na folha, só como CANDIDATAS (o desenho tem de confirmar).
+async function encEscalas(pid,page,pg){ let m=null;
+  try{ const { data }=await sb.from('camadas_estado_auria').select('trena_json').eq('empreendimento_id',EMP.id).eq('prancha_id',pid).maybeSingle();
+    const j=data&&data.trena_json; if(j){ const e=j.esc_pg||{}; m=+e[pg]||+j.m_por_pt||null; } }catch(_){}
+  if(m>0) return { m:[m], de:'calibragem' };
+  const ns=await encEscalasTexto(page); return { m:ns.map(n=>n*0.0254/72), de:ns.length?'folha':null }; }
+const _encPar=new Map();   // base|sobreposta → 'rodando' | 'falhou' | 'ok' (nesta sessão)
+// celular só USA o encaixe já gravado (memória curta); consulta e App embutido também não calculam
+function _encPodeAqui(){ return !APP_RO && !EMBED && typeof Worker!=='undefined' && !(matchMedia('(pointer:coarse)').matches && innerWidth<900); }
+async function encAgendar(L,forcar){
+  const B=LAYERS[0], emp=EMP&&EMP.id, pid=L&&L.prancha&&L.prancha.id, bid=B&&B.prancha&&B.prancha.id;
+  if(!emp||!pid||!bid||pid===bid||!B.page||!L.page) return;
+  const key=bid+'|'+pid; if(_encPar.get(key)==='rodando') return; if(!forcar && (_encPar.has(key) || !_encPodeAqui())) return;
+  if(forcar && APP_RO) return;
+  const g0=L._geo; if(!forcar && g0!=='novo' && g0!=='viz') return;
+  _encPar.set(key,'rodando'); L._encRod=true; icNav(); if(forcar) rvAviso('Procurando o encaixe pelo desenho…');
+  try{
+    const [eb,es]=await Promise.all([encEscalas(bid,B.page,V.pageNum||1), encEscalas(pid,L.page,L.pageNum||1)]);
+    if(!eb.m.length||!es.m.length){ _encPar.set(key,'falhou'); if(forcar) rvAlerta('Encaixe automático: falta a escala '+(!eb.m.length?'da prancha base':'desta prancha')+'. Calibre (Medidas → Calibrar) e tente de novo.'); return; }
+    const cands=[]; es.m.forEach(s=>eb.m.forEach(b=>cands.push(s/b)));
+    const r=await encMotor(B.page,L.page,cands,eb.m[0]);
+    if(LAYERS[0]!==B || !LAYERS.includes(L) || (!forcar && L._geo!==g0)){ _encPar.delete(key); return; }   // a pessoa mexeu enquanto calculava
+    if(!r.ok){ _encPar.set(key,'falhou'); console.info('Encaixe automático não aceito ('+r.motivo+')',r);
+      if(r.motivo==='escala') rvAlerta('Encaixe automático: a escala '+(es.de==='calibragem'&&eb.de==='calibragem'?'das calibragens':'escrita nas folhas')+' destas duas pranchas parece errada. O desenho encaixa com a sobreposta ×'+_encFmt(r.venc.f,2)+' e não ×'+_encFmt(r.im.f,2)+'. Confira a calibragem das duas.');
+      else if(forcar) rvAlerta('Encaixe automático: não achei um encaixe seguro pelo desenho. Alinhe por pontos.');
+      return; }
+    const b=pageWH(B.page), l=pageWH(L.page), g=_geoG(r.T,b,l); if(!_geoSa(g)){ _encPar.set(key,'falhou'); return; }
+    const antes=forcar&&L._geo&&L._geo!=='novo' ? _geoT({ x:L.offset.x, y:L.offset.y, s:L.scale, r:L.rot },b,l) : null;
+    const info={ erro_cm:+r.erroCm.toFixed(2), quinas:r.v.n, contraste:+r.v.contraste.toFixed(2), folga:+r.im.raz.toFixed(2), escala:es.de==='calibragem'&&eb.de==='calibragem'?'calibragem':'folha', v:1 };
+    _geoPor(L,g,'auto'); L._geoBase=bid; L._geoFolha=false; L._encInfo=info; _encPar.set(key,'ok');
+    // grava para todos: nunca por cima de um alinhamento feito por alguém ('ajuste')
+    const row={ empreendimento_id:emp, base_id:bid, prancha_id:pid, offset_x:g.x, offset_y:g.y, scale:g.s, rotation:g.r, base_w:b.w, base_h:b.h, w:l.w, h:l.h, origem:'auto', auto_info:info, atualizado_em:new Date().toISOString(), atualizado_por:USER.id };
+    sb.from('camada_par_auria').upsert(row,{ onConflict:'empreendimento_id,base_id,prancha_id', ignoreDuplicates:true }).then(x=>{
+      if(x&&x.error) console.warn('encaixe automático (gravar):',x.error.message||x.error);
+      else if(forcar) sb.from('camada_par_auria').update(row).eq('empreendimento_id',emp).eq('base_id',bid).eq('prancha_id',pid).eq('origem','auto').then(()=>{},()=>{}); },()=>{});
+    if(typeof IC!=='undefined'&&IC) IC.t=0;
+    await render(); icNav(); if($('rvCamWin')&&RV_CW&&LAYERS[RV_CW.i]===L) rvCamWin(RV_CW.i);
+    if(antes){ const c=[l.w/2,l.h/2], p=(T)=>[T.a*c[0]-T.b*c[1]+T.x, T.b*c[0]+T.a*c[1]+T.y], q0=p(antes), q1=p(r.T), cm=Math.hypot(q0[0]-q1[0],q0[1]-q1[1])*eb.m[0]*100;
+      if(cm>3) rvAlerta('O alinhamento que estava aberto difere '+_encFmt(cm)+' cm do encaixe pelo desenho (erro medido ≈ '+_encFmt(info.erro_cm)+' cm). Pode estar errado: confira e use "Está certo" no que valer.');
+      else rvAviso('O encaixe pelo desenho confere com o alinhamento salvo ('+_encFmt(cm)+' cm).'); }
+    else rvAviso('Prancha encaixada pelo desenho (erro ≈ '+_encFmt(info.erro_cm)+' cm). Confira.');
+  }catch(e){ _encPar.set(key,'falhou'); console.warn('encaixe automático:',e.message||e); if(forcar) rvAlerta('Encaixe automático falhou: '+(e.message||e)); }
+  finally{ L._encRod=false; icNav(); }
+}
 // Opacidade, cor e visível: por prancha. Posição: só com geo (ajuste feito pela pessoa),
 // no par com a base atual. geo==='par' não toca na posição antiga por prancha (App Obra).
 function salvarEstadoCamada(L, geo){
@@ -13598,8 +13821,8 @@ function rvCamWin(i, anc){
   const sw=PALETA.map(o=>`<button title="${o.nome}" class="${(L.cor||null)===o.cor?'on':''}" style="background:${o.cor||'linear-gradient(135deg,#fff 45%,#111 55%)'}" onclick="camCor(${i},${o.cor?("'"+o.cor+"'"):'null'});rvCamWin(${i})"></button>`).join('');
   const pos = base ? `<div class="rvCwG"><button class="rvCwB" onclick="vGirar(-90)" title="Girar 90° no sentido anti-horário">⟲ 90°</button><button class="rvCwB" onclick="vGirar(90)" title="Girar 90° no sentido horário">⟳ 90°</button></div><div class="rvMini" style="margin-top:6px">${_vG()?'Girada '+_vG()+'°. ':''}Camadas, pins, desenhos e medidas giram junto. O giro vale para todos e é o mesmo do CDE.</div>`
     : (LOCK_POS ? `<div class="rvMini" style="margin-bottom:6px">🔒 Pranchas travadas.</div><button class="rvCwB" onclick="toggleLock(false);rvCamWin(${i})">🔓 Destravar para ajustar</button>`
-    : `<div class="rvCwG"><button class="rvCwB" onclick="rvCamPos(${i},'pos')">✥ Mover</button><button class="rvCwB" onclick="rvCamPos(${i},'esc')">⤡ Escala</button><button class="rvCwB" onclick="rvCamPos(${i},'aln')">⌖ Alinhar por pontos</button></div>`);
-  const geo = base||!L._geo ? '' : `<div class="rvMini" style="margin-top:6px">${esc(L._geoFolha?'A folha mudou de tamanho depois de alinhada. Confira.':GEO_TXT[L._geo]||'')}${(!APP_RO&&(L._geoFolha||/inverso|via|herdado|viz/.test(L._geo)))?` <button class="rvCwB" style="padding:3px 8px;margin-left:4px" onclick="geoConfirmar(${i})">Está certo</button>`:''}</div>`;
+    : `<div class="rvCwG"><button class="rvCwB" onclick="rvCamPos(${i},'pos')">✥ Mover</button><button class="rvCwB" onclick="rvCamPos(${i},'esc')">⤡ Escala</button><button class="rvCwB" onclick="rvCamPos(${i},'aln')">⌖ Alinhar por pontos</button></div>${APP_RO?'':`<div class="rvCwG" style="margin-top:4px"><button class="rvCwB" ${L._encRod?'disabled':''} onclick="encAgendar(LAYERS[${i}],true)" title="Acha a posição comparando o desenho das duas pranchas (usa a calibragem de escala das duas)">${L._encRod?'Procurando…':'Encaixar pelo desenho'}</button></div>`}`);
+  const geo = base||!L._geo ? '' : `<div class="rvMini" style="margin-top:6px">${esc(L._geoFolha?'A folha mudou de tamanho depois de alinhada. Confira.':(GEO_TXT[L._geo]||'')+_encSelo(L))}${(!APP_RO&&(L._geoFolha||/inverso|via|herdado|viz|auto/.test(L._geo)))?` <button class="rvCwB" style="padding:3px 8px;margin-left:4px" onclick="geoConfirmar(${i})">Está certo</button>`:''}</div>`;
   w.innerHTML=`<div class="hd"><span class="rvSt" style="background:var(--rvLarT);color:var(--rvLar)">${base?'base':'camada '+i}</span><b title="${esc(cod)}">${esc(cod)}</b><button class="xb" onclick="rvCamWinFechar()">✕</button></div>
     <label class="rvCwL"><input type="checkbox" ${L.visible?'checked':''} onchange="camVis(${i},this.checked)"> Visível</label>
     <div class="rvLbl">Opacidade <span id="rvCwOp" style="float:right;font-family:Consolas,monospace">${Math.round(L.opacity*100)}%</span></div>
@@ -18025,7 +18248,7 @@ function icVizinho(D,bDoc,sDoc,tb,ts){
 async function icVizinhoGeo(bDoc,sDoc,tb,ts){ const D=(IC&&EMP&&IC.emp===EMP.id)?IC:await icCarregar(); return D?icVizinho(D,bDoc,sDoc,tb,ts):null; }
 // [geometria, origem] do par para o card, com as medidas das miniaturas
 function icGeo(D,b,s){
-  const d0=icParSalvo(D,b.id,s.id); if(d0) return [icG(d0),'par'];
+  const d0=icParSalvo(D,b.id,s.id); if(d0) return [icG(d0),d0.origem==='auto'?'auto':'par'];
   const mb=IC_MINI.get(b.rv), ms=IC_MINI.get(s.rv);
   if(mb&&ms&&mb.w&&ms.w){
     const d1=icParSalvo(D,s.id,b.id); if(d1){ const g=_geoG(_geoInv(_geoT(icG(d1),ms,mb)),mb,ms); if(_geoSa(g)) return [g,'inverso']; }
@@ -18036,8 +18259,8 @@ function icGeo(D,b,s){
   const v=icVizinho(D,b.id,s.id,mb&&mb.w?mb:null,ms&&ms.w?ms:null); if(v) return [v.g,'viz'];
   return [null,'novo'];
 }
-const IC_ALT={ par:['ok','Alinhamento salvo'], inverso:['in','Alinhamento calculado'], via:['in','Alinhamento calculado'], viz:['in','Sugerido pelo vizinho'], novo:['','Alinhar ao abrir'] };
-function icAlinha(D,r){ if(!r.b||r.st==='falta') return null; const o=r.ss.flatMap(s=>s.ds).map(d=>icGeo(D,r.b,d)[1]); return ['novo','viz','via','inverso','par'].find(k=>o.includes(k))||null; }
+const IC_ALT={ par:['ok','Alinhamento salvo'], inverso:['in','Alinhamento calculado'], via:['in','Alinhamento calculado'], viz:['in','Sugerido pelo vizinho'], auto:['in','Encaixe automático'], novo:['','Alinhar ao abrir'] };
+function icAlinha(D,r){ if(!r.b||r.st==='falta') return null; const o=r.ss.flatMap(s=>s.ds).map(d=>icGeo(D,r.b,d)[1]); return ['novo','viz','via','inverso','auto','par'].find(k=>o.includes(k))||null; }
 // ── conjuntos ────────────────────────────────────────────────────────────────
 async function icConjCarregar(){
   IC_CONJ=[]; if(!EMP||APP_PJ) return;
@@ -18101,7 +18324,7 @@ function icCard(D,c,r){
   const st=icEstado(c,r), a=icAnDe(c,r.p), ln=(d,cor)=>`<div class="ln"><span class="bola"${cor?` style="background:${cor}"`:''}></span><span class="cod" title="${esc(d.t)}">${esc(d.c)}</span><span class="rvx">${esc(d.r||'—')}</span></div>`;
   if(st==='falta') return `<div class="icCd pen"><div class="im vz">${_icH('ampulheta',22)}<span>Aguardando: ${esc(r.why)}</span></div><div class="bd"><div class="l1"><b>${esc(r.p)}</b><span>${esc(r.n)}</span></div>${r.docs.map(d=>ln(d)).join('')}${icPode()?`<div class="cs"><button class="rvCwB" data-a="editar">Escolher prancha…</button></div>`:''}</div></div>`;
   const cs=[], n=icApts(D,r), k=a?AN_MKN.get(a.id)||0:0, al=icAlinha(D,r); if(n) cs.push(`<span class="chip">${n} apontamento${n>1?'s':''}</span>`); if(k) cs.push(`<span class="chip">${k} marcaç${k>1?'ões':'ão'}</span>`);
-  if(!a) cs.push('<span class="chip">Nova</span>'); if(r.st==='conferir') cs.push(`<span class="chip wa" title="${esc(r.why)}">Conferir prancha</span>`); if(al&&al!=='par') cs.push(`<span class="chip ${IC_ALT[al][0]}">${al==='novo'?'Alinhar ao abrir':'Conferir alinhamento'}</span>`); r.ss.filter(s=>!s.ds.length).forEach(s=>cs.push(`<span class="chip">sem ${esc(s.o.d)}</span>`));
+  if(!a) cs.push('<span class="chip">Nova</span>'); if(r.st==='conferir') cs.push(`<span class="chip wa" title="${esc(r.why)}">Conferir prancha</span>`); if(al&&al!=='par') cs.push(`<span class="chip ${IC_ALT[al][0]}">${al==='novo'?'Alinhar ao abrir':al==='auto'?'Automático · confira':'Conferir alinhamento'}</span>`); r.ss.filter(s=>!s.ds.length).forEach(s=>cs.push(`<span class="chip">sem ${esc(s.o.d)}</span>`));
   const mud=st==='rever'?icMudou(((c.config.conf||{})[r.p]||{}).revs||(c.config.visto||{})[r.p]||{},r):null;
   return `<button class="icCd ${a&&a.id===ANALISE_ATUAL||(!ANALISE_ATUAL&&a&&anUltDe(AN_PASTA)===a.id)?'ult':''} ${IC_ABRINDO===r.p?'abr':''}" data-a="abrir" data-v="${esc(r.p)}" title="${esc(a?a.nome:'Abre e grava a análise')}">${st==='conf'?`<span class="cf">${_icH('check',11)}Conferida</span>`:st==='rever'?`<span class="cf rv2">${_icH('recarregar',11)}Rever${mud?': '+esc(mud.d)+' '+esc(mud.r||''):''}</span>`:''}
     <div class="im" data-pav="${esc(r.p)}"><canvas></canvas></div><div class="bd"><div class="l1"><b>${esc(r.p)}</b><span>${esc(r.n)}</span></div>${ln(r.b)}${r.ss.map((s,i)=>s.ds.map(d=>ln(d,icCor(s.o.d,i))).join('')).join('')}${cs.length?`<div class="cs">${cs.join('')}</div>`:''}</div></button>`;
@@ -18229,13 +18452,13 @@ function icNav(){
   if(!c||!p||!LAYERS.length){ if(el) el.remove(); return; }
   const R=icRows(c); if(!R){ icCarregar().then(icNav).catch(()=>{}); return; }
   const ok=R.filter(r=>r.st!=='falta'), i=ok.findIndex(r=>r.p===p), r=ok[i]; if(!r){ if(el) el.remove(); return; }
-  const cf=icEstado(c,r), pend=LAYERS.slice(1).filter(L=>L._geo&&L._geo!=='par'), novo=pend.some(L=>L._geo==='novo'), k=LAYERS.indexOf(pend[0]);
-  const sig=JSON.stringify([c.id,p,i,ok.length,cf,pend.map(L=>L._geo)]); if(el&&el._sig===sig) return;
+  const cf=icEstado(c,r), pend=LAYERS.slice(1).filter(L=>L._geo&&L._geo!=='par'), novo=pend.some(L=>L._geo==='novo'), roda=pend.some(L=>L._encRod), k=LAYERS.indexOf(pend[0]);
+  const sig=JSON.stringify([c.id,p,i,ok.length,cf,pend.map(L=>L._geo+(L._encRod?'*':''))]); if(el&&el._sig===sig) return;
   if(!el){ el=document.createElement('div'); el.id='icNav'; ['mousedown','wheel','dblclick','pointerdown','click'].forEach(e=>el.addEventListener(e,x=>x.stopPropagation())); st.appendChild(el); }
   el._sig=sig;
   const bt=(q,s,tt)=>`<button class="rvCwB" ${q?`onclick="icIr('${esc(q.p)}')"`:'disabled'} title="${tt}${q?': '+esc(q.p):''}">${s}</button>`;
   el.innerHTML=`<div><button class="rvCwB" onclick="icPainel(true)" title="Painel da pasta">${_icH('camadas',13)} Painel</button>${bt(ok[i-1],'‹','Pavimento acima')}<div class="pp"><b class="cod">${esc(p)}</b><span>${esc(r.n)}</span></div>${bt(ok[i+1],'›','Pavimento abaixo')}${icPode()?`<button class="rvCwB ${cf==='conf'?'cf':''}" onclick="icConferir()" title="${cf==='conf'?'Tirar a marca':'Vale para '+esc(r.docs.map(d=>d.d+' '+(d.r||'')).join(' × '))}">${_icH('check',13)} ${cf==='conf'?'Conferida':cf==='rever'?'Conferir de novo':'Conferida?'}</button>`:''}</div>`
-    +(pend.length&&!APP_RO?`<div class="ga">${_icH('alinhar',14)}<span>${novo?'Primeira vez deste par: alinhe a sobreposta.':esc(GEO_TXT[pend[0]._geo]||'')}</span>${novo?'':'<button class="rvCwB on" onclick="icGeoOk()">Está certo</button>'}<button class="rvCwB ${novo?'on':''}" onclick="icGeoAjustar(${k})">${novo?'Alinhar por pontos':'Ajustar'}</button></div>`:'');
+    +(pend.length&&!APP_RO?`<div class="ga">${_icH('alinhar',14)}<span>${novo?(roda?'Procurando o encaixe pelo desenho…':'Primeira vez deste par: alinhe a sobreposta.'):esc((GEO_TXT[pend[0]._geo]||'')+_encSelo(pend[0]))}</span>${novo?'':'<button class="rvCwB on" onclick="icGeoOk()">Está certo</button>'}<button class="rvCwB ${novo?'on':''}" onclick="icGeoAjustar(${k})">${novo?'Alinhar por pontos':'Ajustar'}</button></div>`:'');
 }
 function icIr(p){ const c=icConjDaAn(ANALISE_ATUAL); if(!c) return; if(AN_PASTA!==c.pasta_id){ AN_PASTA=c.pasta_id; _anGrava('pasta',AN_PASTA); } icAbrir(p); }
 function icGeoOk(){ LAYERS.forEach((L,i)=>{ if(i&&L._geo&&L._geo!=='par'&&L._geo!=='novo') salvarEstadoCamada(L,'par'); }); if(IC) IC.t=0; rvAviso('Alinhamento salvo.'); icNav(); }
