@@ -2014,6 +2014,7 @@ body.app-pj.pj-cria #btnNota,body:not(.app-pj):not(.app-ro) #btnNota{display:inl
               <div class="rvMini" id="rvMsg" style="margin-top:6px"></div>
               <div class="rvAch" id="rvAch" style="display:none">
                 <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px"><b style="flex:1">Achados <span class="rvCnt rvCn" id="rvNAch">0</span></b><button class="rvPill" id="rvBtnXls" onclick="rvExportar()" title="Relatório em Excel com logos e pavimento">⬇ Excel</button></div>
+                <div id="rvCmpVis" style="display:none;margin:0 0 8px;padding:0 0 8px;border-bottom:1px solid rgba(148,163,184,.18)"></div>
                 <div class="rvTpTabs" id="rvTpTabs"></div>
                 <div class="rvPills" id="rvFSt" style="margin:0 0 6px"></div>
                 <div id="rvAchLista"></div>
@@ -6415,6 +6416,7 @@ async function f3dVoltarModelo(){
     try{ await B3.limparDestaqueCategoria(F3D); }catch(_){}
     try{ await B3.limparPeDireito(F3D); }catch(_){}   // remove tb. as cotas do pé-direito
   }
+  if(typeof RV_CMP!=='undefined' && RV_CMP && RV_CMP.vis){ RV_CMP.vis=''; rvCmpVisRender(); }   // saiu da visão da comparação
   f3dBotaoVoltar(false); f3dDica('');
 }
 // Volume/área POR PAVIMENTO ("volume de concreto por pavimento"): andares do IFC
@@ -7000,7 +7002,7 @@ function bim3d(){
   // até Ctrl+F5 nem sempre pega uma versão nova. Bumpar o `?v=` a cada
   // deploy do bim3d.js força o download. O valor bate com o comentário
   // "bim3d version" no topo do arquivo — trocar os dois juntos.
-  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-12-07b').catch(e=>{ _bim3dMod=null; throw e; });
+  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-12-07f').catch(e=>{ _bim3dMod=null; throw e; });
   return _bim3dMod;
 }
 let B3=null;   // módulo já resolvido, para as chamadas síncronas dos botões
@@ -10440,7 +10442,54 @@ async function f3dClashVerificar(){
 // ── PÉ-DIREITO MÍNIMO (UI) ─────────────────────────────────────────────────
 let PD_ACHADOS=[];
 let PDG_MANCHAS=[];
-let RV_CMP=null;      // última comparação de revisões {mi, grupos, de, para, nome}
+let RV_CMP=null;      // última comparação de revisões {mi, grupos, de, para, nome, n, vis, cam, transp}
+// Visão da comparação (item 232 — mesmo motor do Editor IFC): Sobreposta = as duas
+// revisões juntas, cada peça com a cor do que aconteceu com ela (iguais em cinza
+// sólido; transparência opcional, pesa no Fragments); revisão inteira R00/R01 com
+// ⇆ ou tecla A, sem mexer a câmera. Clique num achado de revisão continua isolando.
+function rvCmpVisRender(){
+  const el=$('rvCmpVis'); if(!el) return;
+  const tem=RV_CMP && (RV.ach||[]).some(a=>a.tipo==='rev');
+  el.style.display=tem?'block':'none'; if(!tem){ el.innerHTML=''; return; }
+  const C=RV_CMP, v=C.vis, de=esc(C.de), pa=esc(C.para);
+  const cam=(k,cor,rot)=>`<button class="rvPill ${C.cam[k]?'on':''}" style="${C.cam[k]?'':'opacity:.5'}" onclick="rvCmpCam('${k}')" title="Liga/desliga"><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${cor};margin-right:4px;vertical-align:-1px"></i>${rot} ${Number(C.n[k]||0).toLocaleString('pt-BR')}</button>`;
+  el.innerHTML=`<div class="rvLbl" style="margin:0 0 4px">Comparação ${esc(C.nome||'')} ${de} → ${pa}</div>
+    <div class="rvPills" style="margin:0 0 4px">
+      <button class="rvPill ${v==='sob'?'on':''}" onclick="rvCmpVer('sob')" title="As duas revisões juntas, cada peça com a cor do que aconteceu com ela">Sobreposta</button>
+      <button class="rvPill ${v==='ant'?'on':''}" onclick="rvCmpVer('ant')" title="A ${de} completa, com as cores do modelo">${de} inteira</button>
+      <button class="rvPill ${v==='atu'?'on':''}" onclick="rvCmpVer('atu')" title="A ${pa} completa, com as cores do modelo">${pa} inteira</button>
+      <button class="rvPill" onclick="rvCmpAlternar()" title="Alterna entre as duas revisões sem mexer na câmera (tecla A)">⇆ A</button></div>
+    ${v==='sob'?`<div class="rvPills" style="margin:0 0 4px">${cam('mud','#E8960A','Mudou')}${cam('nov','#34D399','Novas')}${cam('rem','#E74C3C','Removidas')}${cam('igu','#7E8AA0','Iguais')}<button class="rvPill ${C.transp?'on':''}" onclick="rvCmpTransp()" title="Iguais translúcidas — fica mais pesado em modelo grande">Transparente</button></div>
+      <div class="rvMini">Âmbar = onde a peça está agora · cinza claro = onde estava.</div>`:''}
+    ${(v==='ant'||v==='atu')?`<div class="rvMini">Mostrando a ${v==='ant'?de:pa} inteira, cores do modelo. <b>⇆</b> ou tecla <b>A</b> alterna com a ${v==='ant'?pa:de} no mesmo ponto de vista.</div>`:''}`;
+}
+// Uma de cada vez: cliques seguidos não se desfazem (roda de novo com o estado mais recente).
+function rvCmpAplicar(enq){
+  const C=RV_CMP; if(!C||!F3D||!B3) return;
+  f3dBotaoVoltar(true);
+  if(C._rod){ C._deNovo=true; return C._rod; }
+  C._rod=(async()=>{
+    do{ C._deNovo=false; const v=C.vis;
+      try{
+        if(v==='sob') await B3.mostrarSobreposto(F3D, C.mi, { tipos:{...C.cam}, opaIguais:C.transp?0.22:1 });
+        else if(v==='ant'||v==='atu') await B3.mostrarRevisaoInteira(F3D, C.mi, v==='ant'?'antiga':'atual');
+      }catch(e){ console.warn('visão da comparação:', e); }
+    } while(C._deNovo);
+    if(enq) try{ B3.enquadrar(F3D); }catch(_){}
+  })().finally(()=>{ C._rod=null; });
+  return C._rod;
+}
+function rvCmpVer(v, enq){ if(!RV_CMP) return; RV_CMP.vis=v; RV.sel=null; rvRenderAch(); return rvCmpAplicar(enq); }
+function rvCmpAlternar(){ if(RV_CMP) return rvCmpVer(RV_CMP.vis==='ant'?'atu':'ant'); }
+function rvCmpCam(k){ if(!RV_CMP) return; RV_CMP.cam[k]=!RV_CMP.cam[k]; return rvCmpVer('sob'); }
+function rvCmpTransp(){ if(!RV_CMP) return; RV_CMP.transp=!RV_CMP.transp; return rvCmpVer('sob'); }
+// Tecla A só vale com uma visão da comparação ativa (não sequestra o "a" no resto do App).
+document.addEventListener('keydown', e=>{
+  if((e.key!=='a'&&e.key!=='A')||e.ctrlKey||e.metaKey||e.altKey) return;
+  if(!RV_CMP||!RV_CMP.vis||RV_CMP.vis==='') return;
+  const ae=document.activeElement; if(ae && (/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)||ae.isContentEditable)) return;
+  e.preventDefault(); rvCmpAlternar();
+});
 // Cartão "Comparar revisões": modelo aberto × revisão anterior do mesmo documento.
 function rvCmpCard(){
   const mods=(F3D&&F3D.modelos)||[];
@@ -13555,7 +13604,9 @@ async function rvVerificar(){
         const r=await B3.compararRevisoes(F3D, mi, { tol:RV.cmpTol/100, props:RV.cmpProps });
         if(r.erro) avisos.push('Comparar revisões: '+r.erro);
         else {
-          RV_CMP={ mi, grupos:r.grupos, de:ant.revisao, para:m.revisao, nome:m.nome };
+          RV_CMP={ mi, grupos:r.grupos, de:ant.revisao, para:m.revisao, nome:m.nome,
+            n:{ mud:r.nAlt+(RV.cmpProps?r.nProp:0), nov:r.nNovo, rem:r.nRem, igu:r.nIgual }, vis:'', cam:{ mud:true, nov:true, rem:true, igu:true }, transp:false,
+            _auto:Object.entries(RV.vf).every(([k,v])=>k==='cmp'||!v) };   // só a comparação marcada → já abre na Sobreposta
           avisos.push(m.nome+' '+ant.revisao+' → '+m.revisao+': '+r.nNovo+' nova(s), '+r.nRem+' removida(s), '+r.nAlt+' com geometria mudada'+(RV.cmpProps?', '+r.nProp+' com propriedade mudada':'')+', '+r.nIgual+' igual(is) · '+((r.ms||0)/1000).toFixed(1).replace('.',',')+' s.');
           if(r.porPosicao) avisos.push(r.casados
             ? 'Comparar revisões: os identificadores (GlobalId) mudaram entre as revisões; casei '+r.casados+' peça(s) pela posição (mesma classe e mesma caixa).'
@@ -13596,14 +13647,15 @@ async function rvVerificar(){
   }catch(e){
     $('rvMsg').textContent = String(e&&e.message).includes('CANCELADO') ? 'Interrompido.' : ('Erro: '+((e&&e.message)||e));
     console.warn('revisão:',e);
-  }finally{ RV.rodando=false; f3dProcessando(false); try{ f3dDica(''); }catch(_){} rvRender(); }
+  }finally{ RV.rodando=false; f3dProcessando(false); try{ f3dDica(''); }catch(_){} rvRender();
+    if(RV_CMP && RV_CMP._auto){ RV_CMP._auto=false; rvCmpVer('sob', true); } }
 }
 function rvRenderAch(){
   const box=$('rvAch'); if(!box) return;
   if(!RV.ach.length){ box.style.display='none'; return; }
   box.style.display='block';
   const c={novo:0,apt:0,ign:0}; RV.ach.forEach(a=>c[RV.st[a.key]]=(c[RV.st[a.key]]||0)+1);
-  $('rvNAch').textContent=RV.ach.length;
+  $('rvNAch').textContent=RV.ach.length; rvCmpVisRender();
   const tps=RV_TIPOS.filter(([k])=>RV.ach.some(a=>rvTipoG(a)===k)); if(RV.ftp!=='tudo' && !tps.some(([k])=>k===RV.ftp)) RV.ftp='tudo';
   const nT=k=>RV.ach.filter(a=>(k==='tudo'||rvTipoG(a)===k) && (RV.fst==='tudo'||RV.st[a.key]===RV.fst)).length;
   $('rvTpTabs').innerHTML=[['tudo','Todos'],...tps].map(([k,t])=>`<button class="${RV.ftp===k?'on':''}" onclick="RV.ftp='${k}';rvRenderAch()">${t} <span>${nT(k)}</span></button>`).join('');
@@ -13627,7 +13679,7 @@ async function rvSel(i){
     if(a.tipo==='clash') await f3dClashZoom(a.pi);
     else if(a.tipo==='pd'){ await B3.mostrarPeDireito(F3D,[PD_ACHADOS[a.pi]]); await f3dPdZoom(a.pi); f3dBotaoVoltar(true); }
     else if(a.tipo==='pdg'){ await B3.mostrarManchaPd(F3D, PDG_MANCHAS[a.pi]); f3dBotaoVoltar(true); }
-    else if(a.tipo==='rev'){ if(RV_CMP) await B3.mostrarGrupoRev(F3D, RV_CMP.mi, RV_CMP.grupos[a.pi]); f3dBotaoVoltar(true); }
+    else if(a.tipo==='rev'){ if(RV_CMP){ RV_CMP.vis=''; rvCmpVisRender(); if(RV_CMP._rod) try{ await RV_CMP._rod; }catch(_){} await B3.mostrarGrupoRev(F3D, RV_CMP.mi, RV_CMP.grupos[a.pi]); } f3dBotaoVoltar(true); }
     else { await f3dIrAoAchado(a.ri); f3dBotaoVoltar(true); }
   }catch(e){ console.warn('zoom achado:',e); }
 }

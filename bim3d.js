@@ -3020,7 +3020,8 @@ export async function mostrarRevisaoInteira(V, mi, qual){
   } else {
     await _tirarAntiga(V);
     try{ await x.model.setVisible(undefined,true); }catch(_){}
-    V._isolado=false; V._isoladoPorMod=null;
+    // federado (App): as outras disciplinas ficaram escondidas → conta como isolamento
+    const fed=V.modelos.length>1; V._isolado=fed; V._isoladoPorMod=fed?{[mi]:[]}:null;
   }
   V._ultimaSelecao=null; V._colorido=false; V._cores=null;
   try{ await V.fragments.update(true); }catch(_){}
