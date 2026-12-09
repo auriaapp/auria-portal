@@ -4682,3 +4682,222 @@ export async function pintar4Dinc(V, alvo, futOculto){
 }
 export async function limpar4D(V){ V._c4d=null; V._c4dOcAnt=false; for(const x of V.modelos){ try{ await x.model.resetHighlight(); }catch(_){} try{ await x.model.setVisible(undefined,true); }catch(_){} try{ await x.model.resetOpacity(undefined); }catch(_){} }
   V._colorido=false; try{ await V.fragments.update(true); }catch(_){} }
+
+// ══ EDIÇÃO DE DADOS (editor_ifc F2: selecionar por + edição em lote + histórico) ══
+//  Tudo aqui é PRÉVIA no Editor do Fragments (o arquivo do projetista não muda; o
+//  corretor da F3 grava num IFC derivado). Regras da F0 (docs/estudo_edicao_ifc.md §10):
+//   • UPDATE_ITEM / UPDATE_RELATION substituem o item INTEIRO → sempre ler, juntar, gravar.
+//   • Valor de propriedade pode ser COMPARTILHADO (Revit: o mesmo IfcPropertySingleValue
+//     em vários conjuntos). Contar quem usa cada valor exige o grafo inteiro de relações,
+//     que no ARQ do Demo passou de 2,5 min → NUNCA editamos o valor existente: criamos um
+//     valor NOVO e religamos. O conjunto (pset) diz quem o usa (DefinesOccurrence, barato):
+//     se ele serve peças FORA da seleção, cria-se um conjunto novo só para a seleção.
+//   • getMaxLocalId não avança com CREATE_ITEM → o contador de ids novos é nosso (x._edNext).
+const _ED_ATTR_T={ Name:'IFCLABEL', Description:'IFCTEXT', ObjectType:'IFCLABEL', Tag:'IFCIDENTIFIER' };
+export const ED_ATRIBUTOS=['Name','Description','ObjectType','Tag'];
+const _ED_NUM=/MEASURE|INTEGER|REAL|NUMERIC|COUNT|RATIO|NUMBER/i;
+const _ED_BOOL=/^IFC(BOOLEAN|LOGICAL)$/i;
+function _edIfcGuid(){
+  const C='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
+  const b=crypto.getRandomValues(new Uint8Array(16)); b[6]=(b[6]&0x0f)|0x40; b[8]=(b[8]&0x3f)|0x80;
+  let n=0n; for(const x of b) n=(n<<8n)|BigInt(x);
+  let s=''; for(let i=0;i<22;i++){ s=C[Number(n&63n)]+s; n>>=6n; } return s;
+}
+function _edCrus(d){ const o={}; for(const [k,v] of Object.entries(d||{})){ if(k[0]==='_'||Array.isArray(v)||!v||typeof v!=='object'||!('value' in v)) continue; o[k]={ value:v.value, type:v.type }; } return o; }
+// valor do IFC → texto da tela (pt-BR)
+export function edTexto(v, tipo){
+  if(v==null) return '';
+  if(typeof v==='boolean') return v?'Sim':'Não';
+  if(_ED_BOOL.test(tipo||'') && (v==='T'||v==='F'||v==='.T.'||v==='.F.')) return /T/.test(v)?'Sim':'Não';
+  if(typeof v==='number') return String(Math.round(v*1e9)/1e9).replace('.',',');
+  return String(v);
+}
+// texto da tela → valor do IFC, conforme o tipo
+export function edConverter(txt, tipo){
+  const s=String(txt==null?'':txt).trim();
+  if(_ED_BOOL.test(tipo||'')){
+    if(/^(sim|s|true|verdadeiro|v|1)$/i.test(s)) return { ok:true, v:true };
+    if(/^(n[ãa]o|n|false|falso|f|0)$/i.test(s)) return { ok:true, v:false };
+    return { ok:false, erro:'use Sim ou Não' };
+  }
+  if(_ED_NUM.test(tipo||'')){
+    let t=s.replace(/\s/g,''); if(t.includes(',')) t=t.replace(/\./g,'').replace(',','.');
+    const v=Number(t); if(t===''||!isFinite(v)) return { ok:false, erro:'número inválido' };
+    if(/INTEGER|COUNT/i.test(tipo) && !Number.isInteger(v)) return { ok:false, erro:'número inteiro' };
+    return { ok:true, v };
+  }
+  return { ok:true, v:s };
+}
+async function _edProxId(x){
+  let mx=0; try{ mx=await x.model.getMaxLocalId(); }catch(_){}
+  x._edNext=Math.max(x._edNext||0, (mx||0)+1);
+  return ()=> x._edNext++;
+}
+// Lê o que a seleção tem para editar: atributos + propriedades dos conjuntos da PRÓPRIA
+// peça (IsDefinedBy → IfcPropertySet → IfcPropertySingleValue). Tipos (IfcWallType…) e
+// quantidades ficam de fora (editar o tipo muda todas as peças dele; vem na F3).
+export async function edLerSelecao(V, mi, ids){
+  V._cancelar=false;
+  const x=V.modelos[mi], m=x.model;
+  ids=[...new Set(ids)];
+  const relEl=await m.getRelations(ids);
+  const psIds=new Set();
+  for(const id of ids){ const r=relEl.get(id); ((r&&r.data&&r.data.IsDefinedBy)||[]).forEach(s=>psIds.add(s)); }
+  const relPs=psIds.size ? await m.getRelations([...psIds]) : new Map();
+  const propIds=new Set(); for(const [,v] of relPs) ((v.data&&v.data.HasProperties)||[]).forEach(p=>propIds.add(p));
+  const dados=await _lerLotesPar(V, m, [...ids, ...psIds, ...propIds], { attributesDefault:true, relationsDefault:{attributes:false,relations:false} }, 'Lendo propriedades');
+  const D=new Map(); dados.forEach(d=>{ const id=d&&d._localId&&d._localId.value; if(id!=null) D.set(id,d); });
+  const S={ mi, ids, n:ids.length, el:new Map(), ps:new Map(), pnome:new Map(), pcru:new Map(), attrs:new Map(), props:new Map(), relEl };
+  for(const k of ED_ATRIBUTOS) S.attrs.set(k, { tipo:_ED_ATTR_T[k], vals:new Map(), com:0 });
+  for(const [sid,v] of relPs){
+    const d=D.get(sid); if(!d || !/^IFCPROPERTYSET$/i.test(d._category&&d._category.value||'')) continue;
+    S.ps.set(sid, { nome:String(d.Name&&d.Name.value||''), crus:_edCrus(d), rel:{...(v.data||{})}, hp:[...((v.data&&v.data.HasProperties)||[])], usuarios:[...((v.data&&v.data.DefinesOccurrence)||[])] });
+  }
+  for(const pid of propIds){ const d=D.get(pid); if(!d || !/^IFCPROPERTYSINGLEVALUE$/i.test(d._category&&d._category.value||'')) continue;
+    S.pnome.set(pid, String(d.Name&&d.Name.value||'')); S.pcru.set(pid, _edCrus(d)); }
+  for(const id of ids){
+    const d=D.get(id); if(!d) continue;
+    const e={ cat:d._category&&d._category.value, guid:d._guid&&d._guid.value, crus:_edCrus(d), psets:new Map() };
+    S.el.set(id, e);
+    for(const k of ED_ATRIBUTOS){ const a=S.attrs.get(k), c=e.crus[k]; if(c&&c.value!=null&&c.value!==''){ a.com++; if(c.type) a.tipo=c.type; const t=edTexto(c.value,c.type); a.vals.set(t,(a.vals.get(t)||0)+1); } }
+    const r=relEl.get(id);
+    for(const sid of ((r&&r.data&&r.data.IsDefinedBy)||[])){
+      const P=S.ps.get(sid); if(!P) continue;
+      if(!e.psets.has(P.nome)) e.psets.set(P.nome, sid);
+      for(const pid of P.hp){
+        const nm=S.pnome.get(pid); if(nm==null) continue;
+        const k=P.nome+'\u0001'+nm; let pr=S.props.get(k);
+        if(!pr){ pr={ pset:P.nome, prop:nm, tipo:null, vals:new Map(), com:0 }; S.props.set(k,pr); }
+        const nv=(S.pcru.get(pid)||{}).NominalValue;
+        pr.com++; if(nv&&nv.type&&!pr.tipo) pr.tipo=nv.type;
+        const t=nv?edTexto(nv.value,nv.type):''; pr.vals.set(t,(pr.vals.get(t)||0)+1);
+      }
+    }
+  }
+  return S;
+}
+// Para o aviso ANTES de aplicar: conjuntos (por nome) que servem peças fora da seleção.
+export function edCompartilhados(S, psetNome){
+  const sel=new Set(S.ids); let conj=0, fora=0;
+  for(const [,P] of S.ps){ if(P.nome!==psetNome) continue; const f=P.usuarios.filter(u=>!sel.has(u)).length; if(f){ conj++; fora+=f; } }
+  return { conj, fora };
+}
+// Aplica uma mudança em lote NUMA chamada edit() (F0: o custo é fixo por chamada).
+//  mud = { attrs:{ Name:'texto', … }, props:[{ pset, prop, txt, tipo? }] }
+//  Devolve { ini, fim } = faixa dos pedidos no histórico do Fragments (p/ desfazer/refazer).
+export async function edAplicar(V, S, mud){
+  const x=V.modelos[S.mi], m=x.model, T=V.FRAGS.EditRequestType, ed=V.fragments.editor;
+  const novoId=await _edProxId(x);
+  const reqs=[], sel=new Set(S.ids);
+  const attrs=Object.entries((mud&&mud.attrs)||{});
+  if(attrs.length){
+    for(const id of S.ids){ const e=S.el.get(id); if(!e) continue;
+      const data={...e.crus};
+      for(const [k,txt] of attrs){ const tipo=(data[k]&&data[k].type)||_ED_ATTR_T[k]||'IFCLABEL';
+        if(String(txt).trim()===''){ delete data[k]; continue; }
+        const c=edConverter(txt,tipo); if(!c.ok) throw new Error(k+': '+c.erro); data[k]={ value:c.v, type:tipo }; }
+      reqs.push({ type:T.UPDATE_ITEM, localId:id, data:{ category:e.cat, guid:e.guid, data } });
+    }
+  }
+  const porPset=new Map(); for(const p of ((mud&&mud.props)||[])){ if(!porPset.has(p.pset)) porPset.set(p.pset,[]); porPset.get(p.pset).push(p); }
+  const idbNovo=new Map();   // peça → IsDefinedBy novo (acumula trocas de vários conjuntos)
+  const idbDe=(el)=>{ if(!idbNovo.has(el)){ const r=S.relEl.get(el); idbNovo.set(el, [...((r&&r.data&&r.data.IsDefinedBy)||[])]); } return idbNovo.get(el); };
+  let psetsNovos=0;
+  for(const [psNome, lista] of porPset){
+    // 1 valor NOVO por propriedade, servindo todas as peças desta operação
+    const novoP=new Map();
+    for(const p of lista){
+      let base=null; for(const [,P] of S.ps){ if(P.nome!==psNome) continue; const pid=P.hp.find(q=>S.pnome.get(q)===p.prop); if(pid!=null){ base=S.pcru.get(pid); break; } }
+      const tipo=p.tipo || (base&&base.NominalValue&&base.NominalValue.type) || 'IFCLABEL';
+      const c=edConverter(p.txt, tipo); if(!c.ok) throw new Error(p.prop+': '+c.erro);
+      const data=base ? {...base, NominalValue:{ value:c.v, type:tipo }} : { Name:{ value:p.prop, type:'IFCIDENTIFIER' }, NominalValue:{ value:c.v, type:tipo } };
+      const id=novoId(); reqs.push({ type:T.CREATE_ITEM, localId:id, data:{ category:'IFCPROPERTYSINGLEVALUE', data } }); novoP.set(p.prop, id);
+    }
+    const trocaHP=(hp)=>{ const out=[], feitos=new Set();
+      for(const pid of hp){ const nm=S.pnome.get(pid); if(nm!=null && novoP.has(nm)){ if(!feitos.has(nm)){ out.push(novoP.get(nm)); feitos.add(nm); } } else out.push(pid); }
+      for(const [nm,id] of novoP) if(!feitos.has(nm)) out.push(id);
+      return out; };
+    const psSel=new Map(), semPs=[];
+    for(const id of S.ids){ const e=S.el.get(id); const sid=e&&e.psets.get(psNome); if(sid==null) semPs.push(id); else { if(!psSel.has(sid)) psSel.set(sid,[]); psSel.get(sid).push(id); } }
+    for(const [sid, els] of psSel){
+      const P=S.ps.get(sid), hp=trocaHP(P.hp), fora=P.usuarios.filter(u=>!sel.has(u));
+      if(!fora.length){ reqs.push({ type:T.UPDATE_RELATION, localId:sid, data:{ data:{...P.rel, HasProperties:hp} } }); continue; }
+      const s2=novoId(); psetsNovos++;
+      reqs.push({ type:T.CREATE_ITEM, localId:s2, data:{ category:'IFCPROPERTYSET', guid:_edIfcGuid(), data:{...P.crus} } });
+      reqs.push({ type:T.CREATE_RELATION, localId:s2, data:{ data:{ HasProperties:hp, DefinesOccurrence:els } } });
+      reqs.push({ type:T.UPDATE_RELATION, localId:sid, data:{ data:{...P.rel, DefinesOccurrence:fora} } });
+      els.forEach(el=>{ const l=idbDe(el); const i=l.indexOf(sid); if(i>=0) l[i]=s2; else l.push(s2); });
+    }
+    if(semPs.length){   // peças sem esse conjunto: um conjunto novo só para elas
+      const s2=novoId(); psetsNovos++;
+      reqs.push({ type:T.CREATE_ITEM, localId:s2, data:{ category:'IFCPROPERTYSET', guid:_edIfcGuid(), data:{ Name:{ value:psNome, type:'IFCLABEL' } } } });
+      reqs.push({ type:T.CREATE_RELATION, localId:s2, data:{ data:{ HasProperties:[...novoP.values()], DefinesOccurrence:semPs } } });
+      semPs.forEach(el=> idbDe(el).push(s2));
+    }
+  }
+  for(const [el, idb] of idbNovo){ const r=S.relEl.get(el); reqs.push({ type:T.UPDATE_RELATION, localId:el, data:{ data:{...((r&&r.data)||{}), IsDefinedBy:idb} } }); }
+  if(!reqs.length) return null;
+  const ini=(await ed.getModelRequests(m.modelId)).requests.length;
+  await ed.edit(m.modelId, reqs, { removeRedo:true });
+  const fim=(await ed.getModelRequests(m.modelId)).requests.length;
+  try{ await V.fragments.update(true); }catch(_){}
+  return { ini, fim, nReq:reqs.length, psetsNovos };
+}
+// Desfazer/refazer: põe o modelo no estado "depois do pedido idx" (−1 = sem edições).
+export async function edIrPara(V, mi, idx){
+  const m=V.modelos[mi].model; await V.fragments.editor.selectRequest(m.modelId, idx);
+  try{ await V.fragments.update(true); }catch(_){}
+}
+export async function edResetar(V, mi){ const m=V.modelos[mi].model; try{ await V.fragments.editor.reset(m.modelId); }catch(_){} try{ await V.fragments.update(true); }catch(_){} }
+
+// ── Seleção do editor ──
+// Classes com geometria presentes no modelo (p/ o "Selecionar por").
+export async function edClasses(V, mi){
+  const m=V.modelos[mi].model; let l=[]; try{ l=await m.getItemsWithGeometryCategories(); }catch(_){}
+  const n=new Map(); (l||[]).forEach(c=>{ if(c&&!/TYPE$|STYLE$/.test(c)) n.set(c,(n.get(c)||0)+1); });
+  return [...n.entries()].sort((a,b)=>b[1]-a[1]).map(([cat,q])=>({ cat, q }));
+}
+// Agrupa a seleção por TIPO: ObjectType (Revit: "Família:Tipo"; TQS: "Pilares"), senão classe.
+export async function edGrupos(V, mi, ids){
+  const m=V.modelos[mi].model; const g=new Map(); ids=[...new Set(ids)];
+  const dados=await _lerLotesPar(V, m, ids, { attributesDefault:false, attributes:['ObjectType'], relationsDefault:{attributes:false,relations:false} }, 'Agrupando');
+  const vis=new Set();
+  dados.forEach(d=>{ const id=d&&d._localId&&d._localId.value; if(id==null) return; vis.add(id);
+    const cat=d._category&&d._category.value||''; const ot=d.ObjectType&&d.ObjectType.value;
+    const k=(ot?String(ot):'')+'\u0001'+cat; if(!g.has(k)) g.set(k,{ chave:k, tipo:ot?String(ot):'', cat, ids:[] }); g.get(k).ids.push(id); });
+  const resto=ids.filter(id=>!vis.has(id)); if(resto.length) g.set('\u0001?',{ chave:'\u0001?', tipo:'', cat:'', ids:resto });
+  return [...g.values()].sort((a,b)=>b.ids.length-a.ids.length);
+}
+// Botão direito: "todos do mesmo tipo / classe / nome / pavimento" que a peça clicada.
+export async function edInfoPeca(V, mi, id){
+  const m=V.modelos[mi].model;
+  const [d]=await m.getItemsData([id], { attributesDefault:false, attributes:['Name','ObjectType','Tag'], relationsDefault:{attributes:false,relations:false} });
+  const st=await _storeysMapa(V); const s=st.find(z=>z.mi===mi && z.ids.includes(id));
+  return { id, cat:d&&d._category&&d._category.value||'', nome:d&&d.Name&&d.Name.value||'', tipo:d&&d.ObjectType&&d.ObjectType.value||'', tag:d&&d.Tag&&d.Tag.value||'', pav:s?s.nome:'', pavIds:s?s.ids:null };
+}
+export async function edMesmo(V, mi, info, crit){
+  const m=V.modelos[mi].model;
+  const rx=(v)=> new RegExp('^'+String(v).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$');
+  const catRx=[rx(info.cat)];
+  if(crit==='classe'){ const r=await m.getItemsOfCategories(catRx); return [...new Set(Object.values(r||{}).flat())]; }
+  if(crit==='pavimento'){ if(!info.pavIds) return []; const geo=new Set(await m.getItemsIdsWithGeometry()); return info.pavIds.filter(i=>geo.has(i)); }
+  const at= crit==='tipo' ? ['ObjectType', info.tipo] : ['Name', info.nome];
+  if(!at[1]) return [];
+  return [...new Set(await m.getItemsByQuery({ categories:catRx, attributes:{ queries:[{ name:rx(at[0]), value:rx(at[1]) }] } }))];
+}
+// Busca por ATRIBUTO da peça (Name/Tag/ObjectType) no worker (getItemsByQuery): não lê
+// Psets, então "Nome é P12" num Revit de 16 mil paredes sai em segundos (o filtrar, que lê
+// as propriedades de cada peça, levaria minutos). Só peças com geometria (classes de edClasses).
+export async function edPorAtributo(V, mi, atributo, rx){
+  const m=V.modelos[mi].model;
+  const cats=(await edClasses(V, mi)).map(c=> new RegExp('^'+c.cat+'$'));
+  if(!cats.length) return [];
+  return [...new Set(await m.getItemsByQuery({ categories:cats, attributes:{ queries:[{ name:new RegExp('^'+atributo+'$'), value:rx }] } }))];
+}
+// Realce da seleção (laranja), sem esconder nada.
+export async function edRealcar(V, mi, ids){
+  const x=V.modelos[mi]; if(!x) return;
+  try{ await x.model.resetHighlight(); }catch(_){}
+  if(ids&&ids.length){ try{ await x.model.highlight(ids, { color:new V.THREE.Color(LARANJA), renderedFaces:1, opacity:1, transparent:false }); }catch(_){} }
+  try{ await V.fragments.update(true); }catch(_){}
+}
