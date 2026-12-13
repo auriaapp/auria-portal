@@ -1601,7 +1601,7 @@ window.gerarVer = async function(id){
   if(g.arquivo_novo_id){ const r=await sb.from('cde_arquivo_auria').select('id,frag_status,frag_progress,frag_error').eq('id',g.arquivo_novo_id).maybeSingle(); a=r.data; }
   const i=etapaIdx(g,a), R=g.relatorio||{}, sg=R.seg||{};
   const det=[ sg.baixar!=null?`${R.mb_origem} MB · ${sg.baixar} s`:'', sg.aplicar!=null?`${(R.linhas_trocadas||0).toLocaleString('pt-BR')} linhas trocadas, ${(R.linhas_novas||0).toLocaleString('pt-BR')} novas · ${sg.aplicar} s`:'',
-    sg.conferir!=null?`${(R.conferencia&&R.conferencia.pecas||0).toLocaleString('pt-BR')} peças conferidas · ${sg.conferir} s`:'', g.revisao_id?'S0 · recebida':'',
+    sg.conferir!=null?`${confN(R.conferencia).toLocaleString('pt-BR')} peças conferidas · ${sg.conferir} s`:'', g.revisao_id?'S0 · recebida':'',
     a ? (a.frag_status==='pronto'?'pronto':a.frag_status==='erro'?'falhou':(a.frag_progress!=null?a.frag_progress+'%':'na fila')) : '' ];
   const fErr=!!(a&&a.frag_status==='erro'), iErr= g.status==='erro' ? etapaAntesErro(g) : fErr ? 4 : -1;
   const etapas=ETAPAS.map((t,k)=>{ const cls= iErr>=0 ? (k<iErr?'ok':k===iErr?'err':'pend') : (k<i?'ok':k===i?'at':'pend');
@@ -1628,11 +1628,19 @@ window.abrirGerada = function(id, comparar){
   const g=ED.ger.find(x=>x.id===id); if(!g||!g.arquivo_novo_id) return;
   window.open('editor_ifc.html?arq='+encodeURIComponent(g.arquivo_novo_id)+(comparar?'&modo=comparar':''), '_blank');
 };
+const confN=(c)=> c ? (c.pecas||0)+((c.geometria&&c.geometria.pecas)||0) : 0;
+function detGeo(m){ const d=m.detalhe||{};
+  if(m.op==='mover') return `${d.pecas} peça(s) + ${d.junto||0} junto (aberturas/portas/partes)`;
+  if(m.op==='apagar') return `${d.pecas} peça(s) + ${d.junto||0} junto · relações ${d.relacoes_apagadas||0} apagada(s), ${d.relacoes_mudadas||0} mudada(s)`;
+  if(m.op==='duplicar') return `${d.copias} cópia(s)${d.aberturas?` · ${d.aberturas} abertura(s) copiada(s)`:''}`;
+  if(m.op==='prisma') return `${d.classe||''} em ${d.pav||''}`;
+  return ''; }
 window.gerarRelatorio = function(id){
   const g=ED.ger.find(x=>x.id===id); if(!g) return; const R=g.relatorio||{};
   const linhas=(R.mudancas||[]).map((m,i)=>{
     const d=m.detalhe, mv=m.mover;
     const o=m.op==='mover_origem' ? `mover_origem dx=${fmtD(mv&&mv.dx||0)} dy=${fmtD(mv&&mv.dy||0)} dz=${fmtD(mv&&mv.dz||0)}${mv&&mv.rot_graus?' giro '+fmt(mv.rot_graus,4)+'°':''}${m.usada?'':' (substituída)'}`
+      : /^(mover|apagar|duplicar|prisma)$/.test(m.op) ? detGeo(m)
       : d ? `${d.pecas} peça(s)${d.faltam?` · ${d.faltam} GlobalId não achado`:''} · ${d.valores} valor(es) novo(s) · Pset ${d.psetsTrocados} trocado(s), ${d.psetsClonados} clonado(s), ${d.psetsNovos} novo(s)` : '';
     return `${i+1}. ${m.resumo} — ${o}${m.autor?' · '+m.autor:''}${m.em?' '+hora(m.em):''}`; });
   dlg(`<div class="hd">Relatório · ${esc(g.revisao_nome)} ← ${esc(R.origem&&R.origem.revisao||ED.rev.revisao)} <small>fica anexo à revisão</small></div>
@@ -1641,7 +1649,7 @@ motivo: ${esc(R.motivo||g.motivo||'')}
 
 ${esc(linhas.join('\n'))}
 
-conferência: ${R.conferencia?`${R.conferencia.pecas} peça(s) relidas no IFC novo, todas com o valor esperado`:'—'}
+conferência: ${R.conferencia?`${R.conferencia.pecas} peça(s) relidas no IFC novo, todas com o valor esperado`+(R.conferencia.geometria?` · geometria: ${R.conferencia.geometria.pecas} peça(s) na posição esperada (±1 mm), ${R.conferencia.geometria.refs_quebradas} referência(s) quebrada(s)`:''):'—'}
 arquivo: ${R.mb_origem} MB → ${R.mb_novo} MB · ${(R.linhas_trocadas||0).toLocaleString('pt-BR')} linhas trocadas, ${(R.linhas_novas||0).toLocaleString('pt-BR')} novas</div></div>
     <div class="sc" style="border-bottom:none"><div class="acoes"><button class="bt" onclick="gerarCsv('${g.id}')">GlobalIds por mudança (.csv)</button><button class="bt" onclick="gerarVer('${g.id}')">Voltar</button><button class="bt" onclick="dlgFechar()">Fechar</button></div></div>`);
 };
