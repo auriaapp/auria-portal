@@ -143,6 +143,13 @@
 
   /* F2 — selecionar por / editar em lote / histórico */
   .painel.esq{right:auto;left:12px}
+  /* F3b — geometria */
+  .geo{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .geo .bt{padding:7px 4px;text-align:center}
+  .bt.er{border-color:rgba(248,113,113,.55);color:var(--err)}
+  .g2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .g4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .fld select.sel{font-size:12px}
   .cond{display:grid;grid-template-columns:104px 92px 1fr 18px;gap:5px;margin-top:5px;align-items:center}
   .cond .sub2{grid-column:2 / 4;display:flex;gap:5px}
   .cond .x{color:#94a3b8;text-align:center;cursor:pointer;background:none;border:none;font-size:13px}
@@ -230,6 +237,7 @@
   <div class="tb">
     <button id="btMarco" class="on" onclick="modo('marco')" title="Marco de alinhamento (clique de novo recolhe o painel)">⊕ Marco</button>
     <button id="btSel" onclick="modo('sel')" title="Selecionar peças e editar em lote (clique de novo recolhe os painéis)">☰ Selecionar</button>
+    <button id="btPrisma" onclick="geoAbrir('prisma')" title="Criar uma peça nova: prisma retangular (shaft, furo, reserva…)">▭ Prisma</button>
     <button id="btCmp" onclick="modo('comparar')" title="Comparar com outra revisão deste modelo (só leitura; clique de novo recolhe o painel)">⇄ Comparar revisões</button>
     <span class="sep"></span>
     <button onclick="enquadrar()" title="Enquadrar o modelo">⛶ Enquadrar</button>
@@ -377,8 +385,18 @@ function txtCongelado(){ const g=ED.congelado; if(!g) return '';
     : `Histórico congelado: já foi gerada a ${g.revisao_nome} a partir destas mudanças. Para continuar editando, abra a ${g.revisao_nome}.`; }
 // mudança da tela (seleção lida + textos) → operação do corretor (GlobalId + valor convertido),
 // com a mesma escolha de tipo do bim3d.edAplicar
+// GlobalId das peças criadas no editor (cópias, prismas): o Fragments não guarda o guid do CREATE_ITEM,
+// então vem da própria operação (o mesmo que o corretor grava no IFC)
+function guidDe(id, e){
+  if(e && e.guid) return e.guid;
+  for(const o of ED.ops){
+    if(o.op==='duplicar' && o.itens){ const i=o.itens.findIndex(x=>x.novo===id); if(i>=0 && o._c && o._c.itens && o._c.itens[i]) return o._c.itens[i].guid; }
+    if(o.op==='prisma' && o.novo===id && o._c) return o._c.guid;
+  }
+  return null;
+}
 function opCorretor(S, mud){
-  const els=S.ids.map(id=>S.el.get(id)).filter(Boolean);
+  const els=S.ids.filter(id=>S.el.get(id)).map(id=>({ ...S.el.get(id), guid:guidDe(id, S.el.get(id)) }));
   if(els.some(e=>!e.guid)) throw new Error('há peça sem GlobalId na seleção');
   const attrs={}; for(const [k,txt] of Object.entries((mud&&mud.attrs)||{})){ const s=String(txt==null?'':txt).trim(); attrs[k]=s===''?null:s; }
   const props=[];
@@ -533,12 +551,14 @@ window.painelMarco = function(){
 const PN_MODO={ marco:['pnMarco'], sel:['pnSel','pnEd'], comparar:['pnCmp'] }, BT_MODO={ marco:'btMarco', sel:'btSel', comparar:'btCmp' };
 window.recolher = function(sim){ PN_MODO[ED.modo].forEach(id=>{ $(id).style.display=sim?'none':''; }); $(BT_MODO[ED.modo]).classList.toggle('on', !sim); };
 window.usarM2 = function(on){ ED.usarM2=!!on; desenharMarcos(); painelMarco(); };
+const GEO_DICA={ ga:'Clique a ORIGEM do deslocamento (snap: quina, eixo, vértice).', gb:'Clique o DESTINO do deslocamento (snap: quina, eixo, vértice).', pr:'Clique onde fica o canto da base do prisma (snap: quina, eixo, vértice).' };
 window.armar = function(q){
   ED.armado = ED.armado===q ? null : q;
   ED.V.canvas.style.cursor = ED.armado ? 'crosshair' : '';
   if(!ED.armado) B3.snapEsconder(ED.V);
-  dica(ED.armado ? `Clique no ponto físico do marco${q==='m2'?' (M2)':''}: quina, eixo ou vértice. O snap gruda no vértice.` : 'Cancelado.');
-  painelMarco();
+  const geo=/^(ga|gb|pr)$/.test(q);
+  dica(ED.armado ? (geo ? GEO_DICA[q] : `Clique no ponto físico do marco${q==='m2'?' (M2)':''}: quina, eixo ou vértice. O snap gruda no vértice.`) : 'Cancelado.');
+  if(geo) painelEd(); else painelMarco();
 };
 window.lidoEditado = function(){
   const e=num($('lE').value), n=num($('lN').value), z=num($('lZ').value);
@@ -910,9 +930,19 @@ window.selIsolar=async function(){
   else { SEL.isolado=true; await B3.isolarPorMod(ED.V, { 0:SEL.ids }); }
   painelSel();
 };
+// Raycast que também enxerga o modelo-delta do Fragments (peças criadas/movidas no editor vivem nele;
+// o raycast do modelo-base não as vê).
+async function rayEd(V, ev){
+  const a=await B3.raycast(V, ev), x=V.modelos[0], m=x&&x.model;
+  const dm=m&&m.deltaModelId&&V.fragments.models.list.get(m.deltaModelId);
+  if(!dm) return a;
+  let b=null; try{ b=await dm.raycast({ camera:V.camera, mouse:new V.THREE.Vector2(ev.clientX, ev.clientY), dom:V.canvas }); }catch(_){}
+  if(b && b.localId!=null && (!a || b.distance<a.distance)){ b.__modelo=x; return b; }
+  return a;
+}
 // clique no modelo (modo Selecionar): troca a seleção; Ctrl/Shift soma ou tira
 async function selClique(V, ev){
-  const hit=await B3.raycast(V, ev);
+  const hit=await rayEd(V, ev);
   const somar=ev.ctrlKey||ev.metaKey||ev.shiftKey;
   if(!hit || hit.localId==null){ if(!somar && SEL.base.length) await selLimpar(); return; }
   const id=hit.localId;
@@ -930,7 +960,7 @@ function ctxFechar(){ const c=$('ctx'); if(c) c.style.display='none'; CTX=null; 
 async function aoBotaoDireito(e){
   e.preventDefault(); ctxFechar();
   if(ED.modo==='comparar' || ED.armado || !ED.mod) return;
-  const hit=await B3.raycast(ED.V, e);
+  const hit=await rayEd(ED.V, e);
   if(!hit || hit.localId==null){ dica('Clique com o botão direito sobre uma peça.'); return; }
   const info=await B3.edInfoPeca(ED.V, 0, hit.localId);
   CTX=info;
@@ -939,11 +969,18 @@ async function aoBotaoDireito(e){
   const c=$('ctx');
   c.innerHTML=`<div class="t">${esc(clsRot(info.cat))} ${esc(info.nome||'')}${info.pav?' · '+esc(info.pav):''}</div>
     <div class="it" onclick="ctxEscolher('peca',false)"><span>Selecionar esta peça</span><button class="som" title="Somar à seleção atual" onclick="event.stopPropagation();ctxEscolher('peca',true)">＋</button></div><hr>
-    ${it('tipo','Todos do mesmo tipo', info.tipo)}${it('classe','Todos da mesma classe', clsRot(info.cat))}${it('nome','Todos com o mesmo nome', info.nome)}${it('pavimento','Todos do mesmo pavimento', info.pav)}`;
+    ${it('tipo','Todos do mesmo tipo', info.tipo)}${it('classe','Todos da mesma classe', clsRot(info.cat))}${it('nome','Todos com o mesmo nome', info.nome)}${it('pavimento','Todos do mesmo pavimento', info.pav)}<hr>
+    <div class="it" onclick="ctxGeo('mover')"><span>✥ Mover…</span></div><div class="it" onclick="ctxGeo('duplicar')"><span>⧉ Duplicar…</span></div><div class="it" onclick="ctxGeo('apagar')"><span>🗑 Apagar…</span></div>`;
   c.style.display='block';
   const x=Math.min(e.clientX-st.left, st.width-c.offsetWidth-8), y=Math.min(e.clientY-st.top, st.height-c.offsetHeight-8);
   c.style.left=Math.max(4,x)+'px'; c.style.top=Math.max(4,y)+'px';
 }
+// geometria pelo botão direito: vale para a seleção; se a peça clicada não está nela, seleciona só a peça
+window.ctxGeo = async function(m){
+  const info=CTX; ctxFechar(); if(!info) return;
+  if(!SEL.ids.includes(info.id)) await selDefinir([info.id], 'peça '+(info.nome||info.id));
+  await geoAbrir(m);
+};
 window.ctxEscolher = async function(crit, somar){
   const info=CTX; ctxFechar(); if(!info) return;
   dica('Selecionando…', 20000);
@@ -1002,7 +1039,7 @@ function edtAvisos(S, n){
 window.painelEd = function(){
   const n=SEL.ids.length, S=EDT.S;
   let corpo='';
-  if(!n) corpo=`<div class="sc"><div class="vazio">Selecione peças: pelo ☰ Selecionar por, clicando no modelo (Ctrl soma ou tira) ou com o botão direito numa peça.</div></div>`;
+  if(!n) corpo=GEO.modo==='prisma'?'':`<div class="sc"><div class="vazio">Selecione peças: pelo ☰ Selecionar por, clicando no modelo (Ctrl soma ou tira) ou com o botão direito numa peça.</div></div>`;
   else if(EDT.lendo) corpo=`<div class="sc"><div class="vazio">Lendo as propriedades de ${n.toLocaleString('pt-BR')} peças…</div></div>`;
   else if(!S && n>LER_MAX) corpo=`<div class="sc"><div class="nota">Seleção grande (${n.toLocaleString('pt-BR')} peças). Ler as propriedades de todas leva alguns segundos por mil peças.</div><div class="acoes"><button class="bt" onclick="edtLerGrande()">Ler as propriedades mesmo assim</button></div></div>`;
   else if(S){
@@ -1037,8 +1074,8 @@ window.painelEd = function(){
       </div>`;
   }
   const sc=$('pnEd').scrollTop;
-  $('pnEd').innerHTML=`<div class="hd">✎ Editar <span style="color:var(--lar);font-family:var(--mono)">${n.toLocaleString('pt-BR')}</span> peça${n===1?'':'s'} <small>prévia</small></div>
-    ${corpo}<div class="sc" id="secHist" style="border-bottom:none">${histHtml()}</div>`;
+  $('pnEd').innerHTML=`<div class="hd">${!n&&GEO.modo==='prisma'?'▭ Prisma':`✎ Editar <span style="color:var(--lar);font-family:var(--mono)">${n.toLocaleString('pt-BR')}</span> peça${n===1?'':'s'}`} <small>prévia</small></div>
+    ${EDT.lendo?'':geoHtml(n)}${corpo}<div class="sc" id="secHist" style="border-bottom:none">${histHtml()}</div>`;
   $('pnEd').scrollTop=sc;
 };
 window.edtCriarAbrir = function(on){ EDT.criar=!!on; painelEd(); if(on){ const n=$('nvNome'); if(n) n.focus(); } };
@@ -1096,7 +1133,7 @@ window.edtAplicar = async function(){
     if(!r){ dica('Nada para aplicar.'); return; }
     const op={ op:'dados', ids:[...S.ids], mud, rot:edtResumo(mud,S), sel:SEL.rot||'', n:S.n, ini:r.ini, fim:r.fim, psetsNovos:r.psetsNovos, _c:c };
     try{ await opGravar(op); }
-    catch(e){ await B3.edIrPara(ED.V, 0, r.ini-1); dica('Não gravou no banco (a prévia foi desfeita): '+(e.message||e), 9000); return; }
+    catch(e){ await edIr(r.ini-1); dica('Não gravou no banco (a prévia foi desfeita): '+(e.message||e), 9000); return; }
     ED.ops.push(op); ED.refazer=[]; opsSalvar();
     dica(`Aplicado a ${S.n.toLocaleString('pt-BR')} peças (prévia). Desfaça com Ctrl+Z.`);
   }catch(e){ dica('Não aplicou: '+(e.message||e), 7000); }
@@ -1105,6 +1142,275 @@ window.edtAplicar = async function(){
 };
 function ocupado(on){ ED._ocupado=!!on; seloOps(); document.body.style.cursor=on?'progress':''; }
 
+// ── F3b: GEOMETRIA (mover · duplicar · apagar · prisma) ───────────────────
+// Prévia no Editor do Fragments; a operação do servidor vai em _c (peças pelo GlobalId,
+// metros nas coordenadas ORIGINAIS do IFC — o "levar ao marco" o corretor aplica por último).
+// O 3D não guarda aberturas/portas: na prévia só as peças escolhidas se mexem; no IFC gerado
+// as aberturas, portas/janelas presas e partes vão junto (ifc-geom.mjs).
+const GEO={ modo:null, forma:'delta', dx:'0', dy:'0', dz:'0', giro:'0', copias:'1', pA:null, pB:null,
+  pr:{ classe:'PROXY', nome:'', larg:'1,00', prof:'1,00', alt:'2,88', pos:null, e:'', n:'', z:'', giro:'0', pav:'' } };
+const PR_CLASSES=[['PROXY','Genérica (Proxy)'],['FURO','Furo / reserva'],['COLUMN','Pilar'],['BEAM','Viga'],['SLAB','Laje'],['WALL','Parede']];
+const PR_CAT={ PROXY:'IFCBUILDINGELEMENTPROXY', FURO:'IFCBUILDINGELEMENTPROXY', COLUMN:'IFCCOLUMN', BEAM:'IFCBEAM', SLAB:'IFCSLAB', WALL:'IFCWALL' };
+function novoGuid(){
+  const C='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
+  const b=crypto.getRandomValues(new Uint8Array(16)); b[6]=(b[6]&0x0f)|0x40; b[8]=(b[8]&0x3f)|0x80;
+  let n=0n; for(const x of b) n=(n<<8n)|BigInt(x);
+  let s=''; for(let i=0;i<22;i++){ s=C[Number(n&63n)]+s; n>>=6n; } return s;
+}
+function geoCtx(){ const V=ED.V, x=V.modelos[0], m=x.model; return { V, x, m, ed:V.fragments.editor, mid:m.modelId, T:V.THREE, R:V.FRAGS.EditRequestType }; }
+// ids explícitos: o mesmo contador do bim3d.edAplicar (modelo._edNext) — itens, posições e amostras dividem a numeração
+async function proxId(){ const { x }=geoCtx(); let mx=0; try{ mx=await x.model.getMaxLocalId(); }catch(_){} x._edNext=Math.max(x._edNext||0,(mx||0)+1); return ()=>x._edNext++; }
+function ifcParaNativo(c){   // coordenada ORIGINAL do IFC → espaço das peças no Fragments (sem a prévia do marco)
+  const obj=ED.mod.model.object, M0=(ED.M0||obj.matrix).clone().invert();
+  return ifcParaMundo(c,false).applyMatrix4(M0);
+}
+// T no IFC = Tr(d)·giro em torno da vertical por (cx,cy)  →  no Fragments (Y para cima): Tr(dx,dz,−dy)·Tr(c)·Ry(θ)·Tr(−c)
+function matNativo(dx,dy,dz,giro,cx,cy){
+  const { T }=geoCtx(), c=ifcParaNativo({ x:+cx||0, y:+cy||0, z:0 });
+  return new T.Matrix4().makeTranslation(+dx||0, +dz||0, -(+dy||0))
+    .multiply(new T.Matrix4().makeTranslation(c.x,0,c.z))
+    .multiply(new T.Matrix4().makeRotationY((+giro||0)*Math.PI/180))
+    .multiply(new T.Matrix4().makeTranslation(-c.x,0,-c.z));
+}
+function matDeGT(gt){ const { T }=geoCtx(); const x=new T.Vector3(...gt.xDirection), y=new T.Vector3(...gt.yDirection), z=new T.Vector3().crossVectors(x,y);
+  return new T.Matrix4().makeBasis(x,y,z).setPosition(...gt.position); }
+function gtDeMat(M){ const e=M.elements; return { position:[e[12],e[13],e[14]], xDirection:[e[0],e[1],e[2]], yDirection:[e[4],e[5],e[6]] }; }
+// Ir para a mudança idx do histórico do Fragments. selectRequest só reordena a lista: sem refazer
+// o modelo-delta a geometria fica como estava (na F2 não aparecia, eram só dados). edit([]) refaz.
+async function edIr(idx){
+  const { ed, mid, V }=geoCtx();
+  await ed.selectRequest(mid, idx);
+  await ed.edit(mid, [], { removeRedo:false });
+  try{ await V.fragments.update(true); }catch(_){}
+}
+async function geoEditar(reqs){
+  const { ed, mid, x, V }=geoCtx();
+  const ini=(await ed.getModelRequests(mid)).requests.length;
+  await ed.edit(mid, reqs, { removeRedo:true });
+  const fim=(await ed.getModelRequests(mid)).requests.length;
+  let mx=0; for(const r of reqs) if(typeof r.localId==='number' && r.localId>mx) mx=r.localId;
+  x._edNext=Math.max(x._edNext||0, mx+1);
+  try{ await V.fragments.update(true); }catch(_){}
+  return { ini, fim };
+}
+const crusDe=(d)=>{ const o={}; for(const [k,v] of Object.entries(d||{})){ if(k[0]==='_'||Array.isArray(v)||!v||typeof v!=='object'||!('value' in v)) continue; o[k]={ value:v.value, type:v.type }; } return o; };
+// Prévia de uma operação de geometria (ao aplicar e ao reabrir). mapa: id antigo → id novo das peças criadas.
+async function geoPrevia(op, mapa){
+  const { m, ed, mid, T, R }=geoCtx(), reqs=[];
+  if(op.op==='mover'){
+    const Tn=matNativo(op.dx,op.dy,op.dz,op.giro,op.cx,op.cy);
+    for(const el of await ed.getElements(mid, op.ids))
+      for(const [gid,gt] of Object.entries(el.core.globalTransforms)){ const M=matDeGT(gt).premultiply(Tn); reqs.push({ type:R.UPDATE_GLOBAL_TRANSFORM, localId:+gid, data:{ ...gt, ...gtDeMat(M) } }); }
+  } else if(op.op==='apagar'){
+    for(const el of await ed.getElements(mid, op.ids)){
+      Object.keys(el.core.samples).forEach(s=>reqs.push({ type:R.DELETE_SAMPLE, localId:+s }));
+      Object.keys(el.core.globalTransforms).forEach(g=>reqs.push({ type:R.DELETE_GLOBAL_TRANSFORM, localId:+g }));
+      reqs.push({ type:R.DELETE_ITEM, localId:el.localId });
+    }
+  } else if(op.op==='duplicar'){
+    const fontes=[...new Set(op.itens.map(i=>i.de))];
+    const els=new Map((await ed.getElements(mid, fontes)).map(e=>[e.localId,e]));
+    const dados=new Map((await m.getItemsData(fontes,{ attributesDefault:true, relationsDefault:{ attributes:false, relations:false } })).map(d=>[d._localId.value,d]));
+    const rel=await m.getRelations(fontes);
+    const nid=await proxId(), gu=new Map(((op._c&&op._c.itens)||[]).map((c,i)=>[i,c.guid]));
+    op.itens.forEach((it,i)=>{
+      const el=els.get(it.de), d=dados.get(it.de); if(!el||!d) return;
+      const Tn=matNativo(it.k*op.dx, it.k*op.dy, it.k*op.dz, 0, 0, 0);
+      const id=nid(); const crus=crusDe(d); const nm=crus.Name&&crus.Name.value;
+      crus.Name={ value:(nm?nm+' ':'')+'(cópia)', type:'IFCLABEL' };
+      reqs.push({ type:R.CREATE_ITEM, localId:id, data:{ category:d._category&&d._category.value, guid:gu.get(i), data:crus } });
+      for(const [gid,gt] of Object.entries(el.core.globalTransforms)){
+        const g=nid(); reqs.push({ type:R.CREATE_GLOBAL_TRANSFORM, localId:g, data:{ itemId:id, ...gtDeMat(matDeGT(gt).premultiply(Tn)) } });
+        for(const s of Object.values(el.core.samples)) if(+s.item===+gid) reqs.push({ type:R.CREATE_SAMPLE, localId:nid(), data:{ item:g, material:s.material, representation:s.representation, localTransform:s.localTransform } });
+      }
+      const r=rel.get(it.de), rd=(r&&r.data)||{}, dd={};
+      ['IsDefinedBy','ContainedInStructure','HasAssociations','IsTypedBy'].forEach(k=>{ if(Array.isArray(rd[k])&&rd[k].length) dd[k]=[...rd[k]]; });
+      if(Object.keys(dd).length) reqs.push({ type:R.CREATE_RELATION, localId:id, data:{ data:dd } });
+      if(mapa && it.novo!=null && it.novo!==id) mapa.set(it.novo, id);
+      it.novo=id;
+    });
+  } else if(op.op==='prisma'){
+    const H=ed._elementsHelper, w=num(op.larg), d=num(op.prof), h=num(op.alt);
+    const geo=new T.BoxGeometry(w,h,d); geo.translate(w/2,h/2,-d/2);   // canto da base na origem; IFC +Y = −z do three
+    const t1=H.createShell(mid, geo), t2=H.createMaterial(mid, new T.MeshLambertMaterial({ color:0xF28C28 })), t3=H.createLocalTransform(mid, new T.Matrix4());
+    // ids explícitos também para forma/material/posição local: o worker numera os tempIds a partir do maior id
+    // do modelo-BASE e colide com peças já criadas no delta ("Local id already exists")
+    const nid=await proxId(), tmp=new Map();
+    for(const r of (H.getRequests(mid)||[])){ const li=nid(); tmp.set(String(r.tempId), li); delete r.tempId; r.localId=li; reqs.push(r); }
+    const rep=tmp.get(String(t1)), mat=tmp.get(String(t2)), lt=tmp.get(String(t3));
+    if(rep==null||mat==null||lt==null) throw new Error('forma do prisma não criada');
+    const p=ifcParaNativo({ x:op.x, y:op.y, z:op.z });
+    const M=new T.Matrix4().makeTranslation(p.x,p.y,p.z).multiply(new T.Matrix4().makeRotationY((+op.giro||0)*Math.PI/180));
+    const id=nid(), g=nid();
+    reqs.push({ type:R.CREATE_ITEM, localId:id, data:{ category:PR_CAT[op.classe]||'IFCBUILDINGELEMENTPROXY', guid:op._c&&op._c.guid, data:{ Name:{ value:op.nome, type:'IFCLABEL' } } } });
+    reqs.push({ type:R.CREATE_GLOBAL_TRANSFORM, localId:g, data:{ itemId:id, ...gtDeMat(M) } });
+    reqs.push({ type:R.CREATE_SAMPLE, localId:nid(), data:{ item:g, material:mat, representation:rep, localTransform:lt } });
+    if(mapa && op.novo!=null && op.novo!==id) mapa.set(op.novo, id);
+    op.novo=id;
+  }
+  if(!reqs.length) throw new Error('nada para aplicar');
+  return geoEditar(reqs);
+}
+// pavimento pela cota (nomes e cotas do próprio IFC, lidos na conferência: ifc_meta.storeys)
+function pavs(){ return (((ED.arq.ifc_meta||{}).storeys)||[]).filter(s=>s&&s.nome).slice().sort((a,b)=>(+a.z_global||0)-(+b.z_global||0)); }
+function pavPorCota(z){ const L=pavs(); if(!L.length) return ''; let r=L[0]; for(const s of L) if((+s.z_global||0)<=z+0.05) r=s; return r.nome; }
+async function caixaIfc(ids){   // caixa da seleção em coordenada ORIGINAL do IFC (mín/máx)
+  const { m, T }=geoCtx(); const b=await m.getMergedBox(ids);
+  const a=mundoParaIfc(new (T.Vector3)(b.min.x,b.min.y,b.min.z)), c=mundoParaIfc(new (T.Vector3)(b.max.x,b.max.y,b.max.z));
+  return { min:{ x:Math.min(a.x,c.x), y:Math.min(a.y,c.y), z:Math.min(a.z,c.z) }, max:{ x:Math.max(a.x,c.x), y:Math.max(a.y,c.y), z:Math.max(a.z,c.z) } };
+}
+// a seleção precisa estar lida (GlobalIds)
+async function geoSelLida(){
+  if(EDT.S && EDT.S.ids.length===SEL.ids.length && SEL.ids.every(id=>EDT.S.el.has(id))) return EDT.S;
+  await edtLer(true); return EDT.S;
+}
+function geoGuids(S, ids){ const g=ids.map(id=>guidDe(id, S.el.get(id))); if(g.some(x=>!x)){ dica('Há peça sem GlobalId na seleção: não dá para levar ao IFC.', 7000); return null; } return g; }
+const geoTravado=()=> ED.congelado ? txtCongelado() : (ED._ocupado ? 'Aguarde a mudança anterior.' : '');
+async function geoAplicar(op){
+  ocupado(true);
+  try{
+    const r=await geoPrevia(op);
+    op.ini=r.ini; op.fim=r.fim;
+    try{ await opGravar(op); }
+    catch(e){ await edIr(r.ini-1); dica('Não gravou no banco (a prévia foi desfeita): '+(e.message||e), 9000); return false; }
+    ED.ops.push(op); ED.refazer=[]; opsSalvar(); return true;
+  }catch(e){ dica('Não aplicou: '+(e.message||e), 8000); return false; }
+  finally{ ocupado(false); }
+}
+
+window.geoAbrir = async function(m){
+  const t=geoTravado(); if(t){ dica(t, 6000); return; }
+  if(m!=='prisma' && !SEL.ids.length){ dica('Selecione as peças primeiro.'); return; }
+  if(ED.modo!=='sel') modo('sel'); else recolher(false);
+  if(m==='apagar'){ GEO.modo=null; painelEd(); return geoApagarAbrir(); }
+  GEO.modo = GEO.modo===m ? null : m; GEO.pA=GEO.pB=null;
+  if(m==='prisma' && !GEO.pr.pav) GEO.pr.pav=pavs()[0]?pavs()[0].nome:'';
+  if(ED.armado && /^(ga|gb|pr)$/.test(ED.armado)) armar(ED.armado);
+  painelEd();
+};
+window.geoCampo = function(k, v){ GEO[k]=v; };
+window.geoPrCampo = function(k, v){ GEO.pr[k]=v;
+  if(k==='e'||k==='n'||k==='z'){ const e=num(GEO.pr.e), n=num(GEO.pr.n), z=num(GEO.pr.z); GEO.pr.pos=(e!=null&&n!=null&&z!=null)?deEN({ e, n, z }):null; if(GEO.pr.pos){ GEO.pr.pav=pavPorCota(GEO.pr.pos.z); const s=$('prPav'); if(s) s.value=GEO.pr.pav; } } };
+window.geoForma = function(f){ GEO.forma=f; GEO.pA=GEO.pB=null; if(ED.armado) armar(ED.armado); painelEd(); };
+// "de um ponto a outro" / posição do prisma: clique com o snap (mesmo do marco)
+function geoPonto(q, c){
+  if(q==='pr'){ GEO.pr.pos=c; const t=paraEN(c); GEO.pr.e=fmt(t.e); GEO.pr.n=fmt(t.n); GEO.pr.z=fmt(t.z); GEO.pr.pav=pavPorCota(c.z); }
+  else { GEO[q==='ga'?'pA':'pB']=c;
+    if(GEO.pA&&GEO.pB){ GEO.dx=fmt(GEO.pB.x-GEO.pA.x); GEO.dy=fmt(GEO.pB.y-GEO.pA.y); GEO.dz=fmt(GEO.pB.z-GEO.pA.z); } }
+  painelEd();
+}
+function geoFld(id, rot, k, extra=''){ return `<div class="fld"><label>${rot}</label><input id="${id}" value="${esc(GEO[k])}" oninput="geoCampo('${k}',this.value)" ${extra}></div>`; }
+function geoHtml(n){
+  const trav=geoTravado(), dis=trav?'disabled':'';
+  if(GEO.modo==='prisma'){
+    const P=GEO.pr, L=pavs();
+    return `<div class="sc">
+      <div class="lb">▭ Prisma novo <span>peça nova no IFC</span></div>
+      <div class="g2"><div class="fld"><label>Classe</label><select class="sel" onchange="geoPrCampo('classe',this.value)">${PR_CLASSES.map(([v,t])=>`<option value="${v}" ${P.classe===v?'selected':''}>${t}</option>`).join('')}</select></div>
+        <div class="fld"><label>Nome *</label><input value="${esc(P.nome)}" oninput="geoPrCampo('nome',this.value)" placeholder="ex.: Shaft S-01" style="font-family:inherit"></div></div>
+      <div class="g3" style="margin-top:8px"><div class="fld"><label>Largura (m)</label><input value="${esc(P.larg)}" oninput="geoPrCampo('larg',this.value)"></div>
+        <div class="fld"><label>Profund. (m)</label><input value="${esc(P.prof)}" oninput="geoPrCampo('prof',this.value)"></div>
+        <div class="fld"><label>Altura (m)</label><input value="${esc(P.alt)}" oninput="geoPrCampo('alt',this.value)"></div></div>
+      <div class="lb" style="margin-top:10px">Posição <span>canto da base</span></div>
+      <button class="bt ${ED.armado==='pr'?'armado':''}" onclick="armar('pr')" ${dis}>⊕ ${P.pos?'Clicar de novo no modelo':'Clicar no modelo'}</button>
+      <div class="g4" style="margin-top:7px"><div class="fld"><label>E</label><input id="prE" value="${esc(P.e)}" oninput="geoPrCampo('e',this.value)"></div>
+        <div class="fld"><label>N</label><input id="prN" value="${esc(P.n)}" oninput="geoPrCampo('n',this.value)"></div>
+        <div class="fld"><label>Z</label><input id="prZ" value="${esc(P.z)}" oninput="geoPrCampo('z',this.value)"></div>
+        <div class="fld"><label>Giro (°)</label><input value="${esc(P.giro)}" oninput="geoPrCampo('giro',this.value)"></div></div>
+      <div class="fld" style="margin-top:8px"><label>Pavimento</label><select class="sel" id="prPav" onchange="geoPrCampo('pav',this.value)">${L.map(s=>`<option value="${esc(s.nome)}" ${P.pav===s.nome?'selected':''}>${esc(s.nome)} (${fmt(+s.z_global||0,2)} m)</option>`).join('')}</select></div>
+      <div class="nota">O clique usa o snap da trena (quina, eixo, vértice). O pavimento vem da cota; dá para trocar. Vira uma peça do IFC (GlobalId novo, contida no pavimento), com <span class="mono">Auria › Criado no editor = Sim</span>.</div>
+      ${trav?`<div class="aviso">${esc(trav)}</div>`:''}
+      <div class="acoes"><button class="bt" onclick="geoAbrir('prisma')">Cancelar</button><button class="bt p" onclick="geoPrisma()" ${dis}>Criar prisma</button></div>
+    </div>`;
+  }
+  if(!n) return '';
+  const nn=n.toLocaleString('pt-BR');
+  let h=`<div class="sc"><div class="lb">Geometria</div>
+    <div class="geo"><button class="bt ${GEO.modo==='mover'?'armado':''}" onclick="geoAbrir('mover')" ${dis}>✥ Mover</button><button class="bt ${GEO.modo==='duplicar'?'armado':''}" onclick="geoAbrir('duplicar')" ${dis}>⧉ Duplicar</button><button class="bt er" onclick="geoAbrir('apagar')" ${dis}>🗑 Apagar</button></div>`;
+  if(GEO.modo==='mover'||GEO.modo==='duplicar'){
+    const mov=GEO.modo==='mover';
+    h+=`<div class="lb" style="margin-top:11px">${mov?'✥ Mover':'⧉ Duplicar'} ${nn} peça${n>1?'s':''}</div>
+      <div class="seg" style="margin-bottom:8px"><button class="${GEO.forma==='delta'?'on':''}" onclick="geoForma('delta')">Digitar Δ</button><button class="${GEO.forma==='pontos'?'on':''}" onclick="geoForma('pontos')">De um ponto a outro</button></div>
+      ${GEO.forma==='pontos'?`<div class="acoes" style="justify-content:flex-start;margin:0 0 8px"><button class="bt ${ED.armado==='ga'?'armado':''}" onclick="armar('ga')">⊕ ${GEO.pA?'Origem ✓':'Origem'}</button><button class="bt ${ED.armado==='gb'?'armado':''}" onclick="armar('gb')">⊕ ${GEO.pB?'Destino ✓':'Destino'}</button></div>`:''}
+      <div class="g4">${geoFld('gDx','Δ X (m)','dx')}${geoFld('gDy','Δ Y (m)','dy')}${geoFld('gDz','Δ Z (m)','dz')}${mov?geoFld('gGiro','Giro (°)','giro'):geoFld('gCop','Cópias','copias')}</div>
+      <div class="nota">${mov?'X/Y/Z do arquivo do projetista (os mesmos do marco). Giro em torno da vertical, pelo centro da seleção.':'Cópias = repete o passo (ex.: 3 cópias a cada Δ). Com Δ Z, o pavimento da cópia sai da cota.'} ${GEO.forma==='pontos'?'Clique a origem e o destino no modelo (snap da trena): o Δ se preenche.':''}</div>
+      <div class="aviso"><b>${mov?'Aberturas, portas/janelas presas e partes vão junto':'A cópia leva forma, material, tipo e propriedades (independentes)'}</b> ${mov?'no IFC gerado; nesta prévia só as peças selecionadas se mexem. Peças de outros modelos não mudam (o clash depois mostra).':'e ganha GlobalId novo e <span class="mono">Auria › Origem</span>. Aberturas da peça são copiadas; portas não.'}</div>
+      ${trav?`<div class="aviso">${esc(trav)}</div>`:''}
+      <div class="acoes"><button class="bt" onclick="geoAbrir('${GEO.modo}')">Cancelar</button><button class="bt p" onclick="${mov?'geoMover()':'geoDuplicar()'}" ${dis}>${mov?`Mover ${nn} peça${n>1?'s':''}`:'Criar cópias'}</button></div>`;
+  }
+  return h+'</div>';
+}
+window.geoMover = async function(){
+  const t=geoTravado(); if(t){ dica(t,6000); return; }
+  const dx=num(GEO.dx), dy=num(GEO.dy), dz=num(GEO.dz), giro=num(GEO.giro)||0;
+  if(dx==null||dy==null||dz==null){ dica('Preencha Δ X, Δ Y e Δ Z (0 se não mudar).'); return; }
+  if(!dx&&!dy&&!dz&&!giro){ dica('Nada para mover.'); return; }
+  const S=await geoSelLida(); if(!S){ dica('Não leu a seleção.'); return; }
+  const ids=[...SEL.ids], guids=geoGuids(S, ids); if(!guids) return; const b=await caixaIfc(ids);
+  const cx=Math.round((b.min.x+b.max.x)/2*1e4)/1e4, cy=Math.round((b.min.y+b.max.y)/2*1e4)/1e4;
+  const rot=`Mover ΔX ${fmtD(dx)} · ΔY ${fmtD(dy)} · ΔZ ${fmtD(dz)} m${giro?` · giro ${fmt(giro,2)}°`:''}`;
+  const op={ op:'mover', ids, n:ids.length, sel:SEL.rot||'', rot, dx, dy, dz, giro, cx, cy,
+    _c:{ op:'mover', guids, dx, dy, dz, rot_graus:giro, cx, cy } };
+  if(await geoAplicar(op)){ GEO.modo=null; dica(`${ids.length.toLocaleString('pt-BR')} peça(s) movida(s) (prévia). Desfaça com Ctrl+Z.`); }
+  painelEd();
+};
+window.geoDuplicar = async function(){
+  const t=geoTravado(); if(t){ dica(t,6000); return; }
+  const dx=num(GEO.dx), dy=num(GEO.dy), dz=num(GEO.dz), k=Math.round(num(GEO.copias)||0);
+  if(dx==null||dy==null||dz==null){ dica('Preencha Δ X, Δ Y e Δ Z (0 se não mudar).'); return; }
+  if(k<1||k>200){ dica('Cópias: de 1 a 200.'); return; }
+  if(!dx&&!dy&&!dz){ dica('Informe o deslocamento da cópia (senão ela fica em cima da original).'); return; }
+  const S=await geoSelLida(); if(!S){ dica('Não leu a seleção.'); return; }
+  const ids=[...SEL.ids]; if(ids.length*k>5000){ dica('No máximo 5.000 cópias por vez.'); return; }
+  const guids=geoGuids(S, ids); if(!guids) return;
+  // pavimento: com Δ Z, pela cota da base de cada peça
+  const zb=new Map(); if(dz) for(const id of ids){ const b=await caixaIfc([id]); zb.set(id, b.min.z); }
+  const itens=[], cits=[];
+  for(let j=1;j<=k;j++) ids.forEach((id,i)=>{ const g=novoGuid(), pav=dz?pavPorCota(zb.get(id)+j*dz):null;
+    itens.push({ de:id, k:j }); cits.push({ de:guids[i], guid:g, dx:j*dx, dy:j*dy, dz:j*dz, ...(pav?{ pav }:{}) }); });
+  const rot=`Duplicar ×${k} · passo ΔX ${fmtD(dx)} · ΔY ${fmtD(dy)} · ΔZ ${fmtD(dz)} m`;
+  const op={ op:'duplicar', ids, n:ids.length, copias:k, sel:SEL.rot||'', rot, dx, dy, dz, itens, _c:{ op:'duplicar', itens:cits } };
+  if(await geoAplicar(op)){ GEO.modo=null; const nov=op.itens.map(i=>i.novo);
+    await selDefinir(nov, `cópias (${nov.length})`); dica(`${nov.length.toLocaleString('pt-BR')} cópia(s) criada(s) e selecionada(s) (prévia).`); }
+  painelEd();
+};
+function geoApagarAbrir(){
+  const n=SEL.ids.length, nn=n.toLocaleString('pt-BR');
+  dlg(`<div class="hd">🗑 Apagar ${nn} peça${n>1?'s':''} <small>prévia</small></div>
+    <div class="sc">
+      <div class="nota" style="margin-top:0">Seleção: <b style="color:var(--txt)">${esc(SEL.rot||nn+' peça(s)')}</b></div>
+      <div class="lb" style="margin-top:10px">Portas e janelas nas aberturas dessas peças</div>
+      <div class="seg"><button id="apJ" class="on" onclick="this.classList.add('on');document.getElementById('apM').classList.remove('on')">Apagar junto</button><button id="apM" onclick="this.classList.add('on');document.getElementById('apJ').classList.remove('on')">Manter</button></div>
+      <div class="nota">Somem da revisão derivada, com as aberturas e partes delas e as relações (pavimento, propriedades, material). No comparador aparecem como <b>removidas</b>. O IFC do projetista não muda; desfazer devolve tudo.<br>Pavimento, edifício e terreno não se apagam por aqui.</div>
+      <div class="acoes"><button class="bt" onclick="dlgFechar()">Cancelar</button><button class="bt p" onclick="geoApagar(document.getElementById('apM').classList.contains('on'))">Apagar ${nn} peça${n>1?'s':''}</button></div>
+    </div>`);
+}
+window.geoApagar = async function(manter){
+  dlgFechar();
+  const t=geoTravado(); if(t){ dica(t,6000); return; }
+  const S=await geoSelLida(); if(!S){ dica('Não leu a seleção.'); return; }
+  const ids=[...SEL.ids]; const espac=ids.filter(id=>/^IFC(SITE|BUILDING|BUILDINGSTOREY|PROJECT|SPACE)$/i.test(String((S.el.get(id)||{}).cat||'')));
+  if(espac.length){ dica('A seleção tem pavimento/edifício/espaço: isso não se apaga por aqui.', 6000); return; }
+  const guids=geoGuids(S, ids); if(!guids) return;
+  const op={ op:'apagar', ids, n:ids.length, sel:SEL.rot||'', manter:!!manter, rot:`Apagar ${ids.length.toLocaleString('pt-BR')} peça${ids.length>1?'s':''}`,
+    _c:{ op:'apagar', guids, manter_portas:!!manter } };
+  if(await geoAplicar(op)){ await selLimpar(); dica(`${ids.length.toLocaleString('pt-BR')} peça(s) apagada(s) (prévia). Desfaça com Ctrl+Z.`); }
+  painelEd();
+};
+window.geoPrisma = async function(){
+  const t=geoTravado(); if(t){ dica(t,6000); return; }
+  const P=GEO.pr, w=num(P.larg), d=num(P.prof), h=num(P.alt), giro=num(P.giro)||0;
+  if(!String(P.nome||'').trim()){ dica('Dê um nome ao prisma.'); return; }
+  if(!(w>0&&d>0&&h>0)||w>1000||d>1000||h>1000){ dica('Largura, profundidade e altura: maiores que zero (em metros).'); return; }
+  if(!P.pos){ dica('Clique no modelo (ou digite E/N/Z) para posicionar o prisma.'); return; }
+  if(!P.pav){ dica('Escolha o pavimento.'); return; }
+  const r4=(v)=>Math.round(v*1e4)/1e4, x=r4(P.pos.x), y=r4(P.pos.y), z=r4(P.pos.z), g=novoGuid(), nome=String(P.nome).trim();
+  const op={ op:'prisma', n:1, rot:`Prisma “${nome}”`, classe:P.classe, nome, larg:w, prof:d, alt:h, x, y, z, giro, pav:P.pav,
+    _c:{ op:'prisma', guid:g, classe:P.classe, nome, larg:w, prof:d, alt:h, x, y, z, rot_graus:giro, pav:P.pav } };
+  if(await geoAplicar(op)){ GEO.modo=null; if(ED.armado) armar(ED.armado); await selDefinir([op.novo], 'prisma '+nome); dica(`Prisma “${nome}” criado (prévia).`); }
+  painelEd();
+};
+
 // ── F2: HISTÓRICO, DESFAZER, REFAZER ───────────────────────────────────────
 // ED.ops = mudanças aplicadas, em ordem (marco + dados). Só a ÚLTIMA se desfaz (pilha):
 // assim a ordem dos pedidos no Editor do Fragments bate sempre com a lista.
@@ -1112,6 +1418,11 @@ function hora(ts){ if(!ts) return ''; const d=new Date(ts), h=d.toLocaleTimeStri
   const dia=(x)=>x.toISOString().slice(0,10), hoje=new Date(), ont=new Date(Date.now()-864e5);
   return dia(d)===dia(hoje) ? 'hoje '+h : dia(d)===dia(ont) ? 'ontem '+h : d.toLocaleDateString('pt-BR',{ day:'2-digit', month:'2-digit' })+' '+h; }
 function opTexto(o){
+  const nn=(o.n||0).toLocaleString('pt-BR'), sel=o.sel?' · '+o.sel:'';
+  if(o.op==='mover') return { b:o.rot||'Mover', i:`${nn} peça${o.n===1?'':'s'}${sel}` };
+  if(o.op==='apagar') return { b:o.rot||'Apagar', i:`${o.sel||nn+' peça(s)'}${o.manter?' · portas/janelas mantidas':''}` };
+  if(o.op==='duplicar') return { b:o.rot||'Duplicar', i:`${nn} peça${o.n===1?'':'s'} → ${((o.n||0)*(o.copias||1)).toLocaleString('pt-BR')} cópia(s)${sel}` };
+  if(o.op==='prisma') return { b:o.rot||'Prisma', i:`${fmt(o.larg,2)} × ${fmt(o.prof,2)} × ${fmt(o.alt,2)} m · ${o.pav||''}` };
   if(o.op==='mover_origem') return { b:'Levar ao marco', i:`ΔX ${fmtD(o.dx)} · ΔY ${fmtD(o.dy)} · ΔZ ${fmtD(o.dz)} m${o.rot_graus?` · giro ${fmt(o.rot_graus,4)}°`:''}` };
   return { b:o.rot||'Edição de dados', i:`${(o.n||0).toLocaleString('pt-BR')} peça${o.n===1?'':'s'}${o.sel?' · '+o.sel:''}${o.psetsNovos?` · ${o.psetsNovos} conjunto${o.psetsNovos>1?'s':''} novo${o.psetsNovos>1?'s':''}`:''}` };
 }
@@ -1125,7 +1436,7 @@ function histHtml(){
     const bt=G ? '<span></span>'
       : ult ? (podeDesfazer(o)?`<button class="ac" onclick="event.stopPropagation();desfazer()" ${ED._ocupado?'disabled':''}>↶ desfazer</button>`:`<span class="ac" title="Só quem fez a mudança, ou o coordenador, pode desfazê-la">só ${esc(o.autor_nome||'o autor')} desfaz</span>`)
       : `<button class="ac" onclick="event.stopPropagation();voltarAte(${i})" ${ED._ocupado?'disabled':''}>↶ voltar até aqui</button>`;
-    h+=`<div class="op${sub?' subst':''}" onclick="histVer(${i})" title="${o.op==='dados'?'Clique para selecionar as peças desta mudança':''}"><div><b><span class="n">${i+1}</span>${esc(t.b)}${sub?' <small>(substituída pela mais nova)</small>':''}</b><i>${esc(t.i)}${o._falhou?' · ⚠ não reaplicada na prévia':''}</i><i>${quem}${hora(o.ts)}</i></div>${bt}</div>`; }
+    h+=`<div class="op${sub?' subst':''}" onclick="histVer(${i})" title="${o.op!=='mover_origem'&&o.op!=='apagar'?'Clique para selecionar as peças desta mudança':''}"><div><b><span class="n">${i+1}</span>${esc(t.b)}${sub?' <small>(substituída pela mais nova)</small>':''}</b><i>${esc(t.i)}${o._falhou?' · ⚠ não reaplicada na prévia':''}</i><i>${quem}${hora(o.ts)}</i></div>${bt}</div>`; }
   for(let j=R.length-1;j>=0;j--){ const t=opTexto(R[j]), topo=j===R.length-1;
     h+=`<div class="op desf"><div><b>${esc(t.b)}</b><i>desfeita</i></div>${topo&&!G?`<button class="ac" onclick="event.stopPropagation();refazer()">↷ refazer</button>`:'<span></span>'}</div>`; }
   h+=`<div class="nota">O que aparece é uma prévia: o arquivo do projetista não muda. Quem abre este modelo vê as mesmas mudanças, com o nome de quem fez. Desfazer só a última, e só quem a fez ou o coordenador.${coord()?'':' "Gerar revisão" é do coordenador.'}</div>`;
@@ -1152,8 +1463,9 @@ window.desfazer = async function(quieto){
     const { error } = await sb.rpc('ifc_op_desfazer', { p_arquivo:ED.arq.id, p_ordem:op.ordem });
     if(error){ dica('Não desfez: '+error.message, 8000); return false; }
     ED.ops.pop();
-    if(op.op==='dados'){ if(op.ini!=null) await B3.edIrPara(ED.V, 0, op.ini-1); }
+    if(op.op!=='mover_origem'){ if(op.ini!=null) await edIr(op.ini-1); }
     else aplicarPrevia();
+    if(op.op==='duplicar'||op.op==='prisma'||op.op==='apagar') await selLimpar();
     ED.refazer.push(op); opsSalvar();
     if(quieto!==true) dica('Desfeito: '+opTexto(op).b);
   } finally{ ocupado(false); }
@@ -1168,7 +1480,7 @@ window.refazer = async function(){
     const op=ED.refazer[ED.refazer.length-1];
     try{ await opGravar(op); }catch(e){ dica('Não refez: '+(e.message||e), 8000); return; }
     ED.refazer.pop(); ED.ops.push(op);
-    if(op.op==='dados'){ if(op.fim!=null) await B3.edIrPara(ED.V, 0, op.fim-1); } else aplicarPrevia();
+    if(op.op!=='mover_origem'){ if(op.fim!=null) await edIr(op.fim-1); } else aplicarPrevia();
     opsSalvar(); dica('Refeito: '+opTexto(op).b);
   } finally{ ocupado(false); }
   if(SEL.ids.length) await edtLer(EDT.forcar); redesenharTudo();
@@ -1182,18 +1494,28 @@ window.voltarAte = async function(i){
   dica(`${k} mudança${k>1?'s':''} desfeita${k>1?'s':''}.`);
   if(SEL.ids.length) await edtLer(EDT.forcar); redesenharTudo();
 };
-window.histVer = async function(i){ const op=ED.ops[i]; if(!op || op.op!=='dados') return; await selDefinir(op.ids, 'mudança '+(i+1)); selEnquadrar(); };
+window.histVer = async function(i){ const op=ED.ops[i]; if(!op) return;
+  const ids = op.op==='dados'||op.op==='mover' ? op.ids : op.op==='duplicar' ? (op.itens||[]).map(x=>x.novo) : op.op==='prisma' ? [op.novo] : null;
+  if(!ids || !ids.length || op._falhou) return; await selDefinir(ids, 'mudança '+(i+1)); selEnquadrar(); };
 window.verHistorico = function(){ if(ED.modo!=='sel') modo('sel'); else recolher(false); const h=$('secHist'); if(h) h.scrollIntoView({ block:'start' }); };
 // Ao abrir: as edições de dados vivem no Editor do Fragments (somem ao recarregar) →
 // reaplica as do banco, em ordem. A que falhar na prévia continua no histórico (o
 // servidor aplica pelo GlobalId, não depende da prévia).
 async function reaplicarDados(){
-  const dados=ED.ops.filter(o=>o.op==='dados'); if(!dados.length) return;
+  const dados=ED.ops.filter(o=>o.op!=='mover_origem'); if(!dados.length) return;
   ocupado(true); let ok=0, falhas=0;
+  const mapa=new Map(), tr=(ids)=>(ids||[]).map(i=>mapa.has(i)?mapa.get(i):i);   // peças criadas: id da prévia pode mudar
   for(const op of dados){
     dica(`Reaplicando as mudanças do histórico… ${ok+falhas+1}/${dados.length}`, 60000);
-    try{ const S=await B3.edLerSelecao(ED.V, 0, op.ids||[]); const r=await B3.edAplicar(ED.V, S, op.mud); if(!r) throw new Error('vazia'); op.ini=r.ini; op.fim=r.fim; ok++; }
-    catch(e){ op._falhou=true; falhas++; }
+    try{
+      if(op.ids) op.ids=tr(op.ids);
+      if(op.itens) op.itens.forEach(it=>{ it.de=tr([it.de])[0]; });
+      let r;
+      if(op.op==='dados'){ const S=await B3.edLerSelecao(ED.V, 0, op.ids||[]); r=await B3.edAplicar(ED.V, S, op.mud); }
+      else r=await geoPrevia(op, mapa);
+      if(!r) throw new Error('vazia'); op.ini=r.ini; op.fim=r.fim; ok++;
+    }
+    catch(e){ op._falhou=true; falhas++; console.warn('[reaplicar]', op.op, e); }
   }
   opsSalvar(); ocupado(false);
   dica(falhas ? `${ok} mudança(s) reaplicada(s) na prévia; ${falhas} não (continuam no histórico e vão na revisão gerada).` : `${ok} mudança${ok>1?'s':''} do histórico reaplicada${ok>1?'s':''}.`, 6000);
@@ -1233,7 +1555,7 @@ window.gerarAbrir = function(){
   if(!ED.ops.length || ED._ocupado) return;
   const nome=nomeSugerido(), uM=ED.ops.map(o=>o.op).lastIndexOf('mover_origem');
   const lista=ED.ops.map((o,i)=>{ const t=opTexto(o), sub=o.op==='mover_origem'&&i!==uM;
-    return `<div class="etp${sub?' pend':''}"><span class="s">${i+1}</span><span>${esc(t.b)} <small>${esc(t.i)}${sub?' · substituída, vale a última':''}</small></span><small>${o.op==='dados'?(o.n||0).toLocaleString('pt-BR'):'modelo'}</small></div>`; }).join('');
+    return `<div class="etp${sub?' pend':''}"><span class="s">${i+1}</span><span>${esc(t.b)} <small>${esc(t.i)}${sub?' · substituída, vale a última':''}</small></span><small>${o.op==='mover_origem'?'modelo':(o.n||0).toLocaleString('pt-BR')}</small></div>`; }).join('');
   dlg(`<div class="hd">⬇ Gerar revisão derivada <small>coordenador</small></div>
     <div class="sc">
       <div class="fld"><label>Arquivo de origem</label><div class="mono" style="color:var(--txt);font-size:12.5px">${esc(ED.doc.codigo)} · ${esc(ED.rev.revisao)}</div></div>
@@ -1340,6 +1662,7 @@ async function aoSelecionar(V, ev){
   const r=await B3.pontoSnap(V, ev);
   if(!r){ dica('Clique sobre o modelo.'); return; }
   const c=mundoParaIfc(r.point);
+  if(/^(ga|gb|pr)$/.test(ED.armado)){ const q=ED.armado; ED.armado=null; V.canvas.style.cursor=''; B3.snapEsconder(V); geoPonto(q, c); dica(q==='pr'?'Posição lida.':(q==='ga'?'Origem lida.':'Destino lido.')); return; }
   ED.lido[ED.armado]=c;
   const tipo=['vértice','aresta','face'][r.cls]||'face';
   dica(`${ED.armado.toUpperCase()} lido (snap: ${tipo}).`);
