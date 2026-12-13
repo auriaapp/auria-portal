@@ -91,6 +91,17 @@
   .bt{border:1px solid var(--line);border-radius:7px;padding:5px 11px;color:#cbd5e1;background:var(--bg2);font:inherit;font-size:12px;cursor:pointer}
   .bt:hover:not(:disabled){border-color:#41557d}
   .bt:disabled{opacity:.45;cursor:default}
+  a.bt{text-decoration:none;display:inline-block}
+  /* E1 estudos do modelo */
+  #marcaEst{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:4;border:1px solid var(--larB);background:rgba(15,17,23,.88);color:var(--lar);border-radius:8px;padding:4px 12px;font-size:11.5px;font-weight:700;letter-spacing:.04em;text-align:center;cursor:pointer;white-space:nowrap;max-width:46%;overflow:hidden;text-overflow:ellipsis}
+  #marcaEst small{display:block;color:var(--mut);font-weight:500;letter-spacing:0;font-size:10.5px}
+  .est{display:grid;grid-template-columns:1fr auto;gap:3px 8px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);margin-top:6px;cursor:pointer}
+  .est:hover{border-color:#41557d} .est.on{border-color:var(--lar);background:var(--larT);cursor:default}
+  .est.off{opacity:.5;cursor:not-allowed}
+  .est b{color:var(--txt);font-size:12.5px;font-weight:600} .est i{font-style:normal;font-size:11px;color:#94a3b8;grid-column:1/3;line-height:1.45}
+  .est i b{font-size:11px}
+  .tagE{font-family:var(--mono);font-size:10.5px;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--azul);white-space:nowrap;align-self:start}
+  .tagE.on{border-color:var(--larB);color:var(--lar)}
   .bt.p{background:var(--lar);border-color:var(--lar);color:#1a1205;font-weight:800}
   .bt.armado{border-color:var(--lar);color:var(--lar);background:var(--larT)}
   .acoes{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;margin-top:10px}
@@ -239,6 +250,7 @@
     <button id="btSel" onclick="modo('sel')" title="Selecionar peças e editar em lote (clique de novo recolhe os painéis)">☰ Selecionar</button>
     <button id="btPrisma" onclick="geoAbrir('prisma')" title="Criar uma peça nova: prisma retangular (shaft, furo, reserva…)">▭ Prisma</button>
     <button id="btCmp" onclick="modo('comparar')" title="Comparar com outra revisão deste modelo (só leitura; clique de novo recolhe o painel)">⇄ Comparar revisões</button>
+    <button id="btEst" onclick="modo('estudos')" title="Estudos deste modelo: alternativas com nome, vistas no sistema sem gerar IFC">◇ Estudos</button>
     <span class="sep"></span>
     <button onclick="enquadrar()" title="Enquadrar o modelo">⛶ Enquadrar</button>
     <span class="dir">
@@ -246,13 +258,15 @@
       <button id="btRef" onclick="refazer()" title="Refazer (Ctrl+Y)" disabled>↷ Refazer</button>
       <button id="btHist" onclick="verHistorico()" title="Histórico das mudanças">🕘 Histórico</button>
       <span class="selo lar" id="seloOps" style="display:none;cursor:pointer" onclick="seloClique()" title="Ver o histórico / o andamento"></span>
-      <button id="btGerar" onclick="gerarAbrir()" title="Gerar a revisão derivada no CDE" disabled>⬇ Gerar revisão</button>
+      <button id="btGerar" onclick="gerarAbrir()" title="Gerar IFC do estudo" disabled>⬇ Gerar IFC…</button>
     </span>
   </div>
   <div id="stage">
     <div id="cena"></div>
     <div class="painel" id="pnMarco"></div>
     <div class="painel" id="pnCmp" style="display:none"></div>
+    <div class="painel" id="pnEst" style="display:none"></div>
+    <div id="marcaEst" style="display:none" onclick="modo('estudos')" title="Estudos deste modelo"></div>
     <div class="painel esq" id="pnSel" style="display:none"></div>
     <div class="painel" id="pnEd" style="display:none"></div>
     <div id="ctx"></div>
@@ -280,7 +294,9 @@ const ED = {
   usarM2:false, armado:null,           // 'm1' | 'm2' enquanto espera o clique
   ops:[],                              // mudanças (marco + dados), em ordem; F3a: no banco (cde_ifc_operacao_auria), com autor
   refazer:[],                          // pilha do refazer (só nesta sessão)
-  ger:[], congelado:null, revsDoc:[],  // F3a: revisões geradas deste arquivo; a que congelou o histórico; nomes de revisão do documento
+  ger:[], congelado:null, revsDoc:[],  // F3a: geradas a partir do estudo aberto; a que congelou o estudo; nomes de revisão do documento
+  estudos:[], est:null, gerTodas:[],   // E1: estudos do arquivo; o aberto (null = modelo do projetista); gerações de todos
+  leitura:false,                       // E1: projetista vendo estudo compartilhado (só leitura)
   mc:null,                             // IfcMapConversion do arquivo (ifc_meta), se houver
   modo:'marco'                         // 'marco' | 'sel' | 'comparar'
 };
@@ -360,19 +376,54 @@ function opDoBanco(l){
   delete o.ini; delete o.fim; return o;
 }
 function opTela(op){ const { ini, fim, _c, ts, ordem, autor, autor_nome, geracao_id, _falhou, ...t }=op; return t; }
+// E1: as mudanças pertencem a um ESTUDO (vários por arquivo). O aberto vem da URL (&estudo=,
+// 0 = modelo do projetista), senão o último usado neste navegador, senão o 1º ativo.
+const ESTK=()=>'auria_editor_estudo:'+ED.arq.id;
+const urlEstudo=(id)=>'editor_ifc.html?arq='+encodeURIComponent(ED.arq.id)+'&estudo='+encodeURIComponent(id);
 async function opsCarregar(){
-  const [r1, r2] = await Promise.all([
-    sb.from('cde_ifc_operacao_auria').select('ordem,op,tela,autor,autor_nome,criado_em,geracao_id').eq('arquivo_id',ED.arq.id).order('ordem'),
-    sb.from('cde_ifc_geracao_auria').select('id,revisao_nome,motivo,status,etapa,erro,relatorio,n_ops,criado_nome,criado_em,revisao_id,arquivo_novo_id,atualizado_em').eq('arquivo_id',ED.arq.id).order('criado_em',{ ascending:false }) ]);
-  if(r1.error || r2.error) throw new Error((r1.error||r2.error).message);
-  ED.ops=(r1.data||[]).map(opDoBanco); ED.ger=r2.data||[];
-  const gm=new Map(ED.ger.map(g=>[g.id,g]));
-  ED.congelado=ED.ops.map(o=>o.geracao_id&&gm.get(o.geracao_id)).find(g=>g&&g.status!=='erro'&&!gerParado(g))||null;
+  const [r0, r2] = await Promise.all([
+    sb.from('cde_ifc_estudo_auria').select('id,nome,status,compartilhado,copiado_de,criado_por,criado_nome,criado_em,atualizado_em').eq('arquivo_id',ED.arq.id).order('criado_em'),
+    ED.leitura ? Promise.resolve({ data:[] })
+      : sb.from('cde_ifc_geracao_auria').select('id,tipo,estudo_id,revisao_nome,motivo,para_quem,status,etapa,erro,relatorio,n_ops,ate_ordem,criado_nome,criado_em,revisao_id,arquivo_novo_id,atualizado_em').eq('arquivo_id',ED.arq.id).order('criado_em',{ ascending:false }) ]);
+  if(r0.error || r2.error) throw new Error((r0.error||r2.error).message);
+  ED.estudos=r0.data||[]; ED.gerTodas=r2.data||[];
+  const q=new URLSearchParams(location.search).get('estudo');
+  let lembrado=''; try{ lembrado=localStorage.getItem(ESTK())||''; }catch(_){}
+  const id = q!=null ? q : (ED.est ? ED.est.id : lembrado);
+  let e=ED.estudos.find(x=>x.id===id)||null;
+  if(!e && id!=='0') e=ED.estudos.find(x=>x.status==='ativo')||null;
+  ED.est=e;
+  ED.ger=ED.gerTodas.filter(g=>e && g.estudo_id===e.id);
+  ED.ops=[]; ED.congelado=null;
+  if(e){
+    const r1=await sb.from('cde_ifc_operacao_auria').select('ordem,op,tela,autor,autor_nome,criado_em,geracao_id').eq('estudo_id',e.id).order('ordem');
+    if(r1.error) throw new Error(r1.error.message);
+    ED.ops=(r1.data||[]).map(opDoBanco);
+    // congela: revisão gerada (ou gerando) a partir dele; IFC de estudo só enquanto gera
+    ED.congelado=ED.ger.find(g=>g.tipo!=='estudo'&&g.status!=='erro'&&!gerParado(g)) || ED.ger.find(g=>g.tipo==='estudo'&&gerAndando(g)) || null;
+    if(!ED.congelado && e.status!=='ativo') ED.congelado={ arquivado:true };
+  }
+  if(ED.leitura) ED.congelado={ leitura:true };
+}
+// editar sem estudo aberto: o 1º estudo do arquivo nasce "Principal"; havendo outros, pede o nome
+async function estGarantir(){
+  const ativos=ED.estudos.filter(e=>e.status==='ativo');
+  let nome='Principal';
+  if(ativos.length){ nome=prompt('Você está vendo o modelo do projetista, sem estudo. Nome do estudo novo para guardar esta mudança:', 'Estudo '+(ED.estudos.length+1)); if(!nome||!nome.trim()) throw new Error('cancelado — nada foi gravado'); }
+  nome=nome.trim();
+  const { data:id, error } = await sb.rpc('ifc_estudo_criar', { p_arquivo:ED.arq.id, p_nome:nome });
+  if(error) throw new Error(error.message);
+  ED.est={ id, nome, status:'ativo', compartilhado:false, criado_por:ED.user.id, criado_nome:ED.user.nome, criado_em:new Date().toISOString() };
+  ED.estudos.push(ED.est); ED.ger=[];
+  try{ history.replaceState(null,'',urlEstudo(id)); localStorage.setItem(ESTK(), id); }catch(_){}
+  estMarca();
 }
 async function opGravar(op){
   if(!op._c) throw new Error('mudança sem a forma do servidor');
+  if(ED.leitura) throw new Error('só leitura');
+  if(!ED.est) await estGarantir();
   const ordem=ED.ops.length+1;
-  const { error } = await sb.rpc('ifc_op_gravar', { p_arquivo:ED.arq.id, p_ordem:ordem, p_op:op._c, p_tela:opTela(op) });
+  const { error } = await sb.rpc('ifc_estudo_op_gravar', { p_estudo:ED.est.id, p_ordem:ordem, p_op:op._c, p_tela:opTela(op) });
   if(error) throw new Error(error.message);
   Object.assign(op, { ordem, autor:ED.user.id, autor_nome:ED.user.nome, ts:Date.now() });
 }
@@ -381,8 +432,11 @@ const podeDesfazer = (op)=> !!op && (coord() || op.autor===ED.user.id);
 const gerParado = (g)=> !!g && (g.status==='fila' || g.status==='processando') && Date.now()-Date.parse(g.atualizado_em||g.criado_em) > 30*60e3;
 const gerAndando = (g)=> !!g && (g.status==='fila' || g.status==='processando') && !gerParado(g);
 function txtCongelado(){ const g=ED.congelado; if(!g) return '';
-  return gerAndando(g) ? `Gerando a ${g.revisao_nome} a partir destas mudanças: o histórico fica parado até terminar.`
-    : `Histórico congelado: já foi gerada a ${g.revisao_nome} a partir destas mudanças. Para continuar editando, abra a ${g.revisao_nome}.`; }
+  if(g.leitura) return 'Só leitura: estudo da coordenação compartilhado com você. Não é revisão — nada muda no seu arquivo nem no CDE.';
+  if(g.arquivado) return 'Estudo arquivado: reative-o em ◇ Estudos para editar.';
+  if(g.tipo==='estudo') return 'Gerando o IFC de estudo: as mudanças ficam paradas até terminar (cerca de 30 s).';
+  return gerAndando(g) ? `Gerando a ${g.revisao_nome} a partir deste estudo: as mudanças ficam paradas até terminar.`
+    : `Estudo congelado: já foi gerada a ${g.revisao_nome} a partir dele. Para continuar, use "⧉ Copiar este" em ◇ Estudos ou abra a ${g.revisao_nome}.`; }
 // mudança da tela (seleção lida + textos) → operação do corretor (GlobalId + valor convertido),
 // com a mesma escolha de tipo do bim3d.edAplicar
 // GlobalId das peças criadas no editor (cópias, prismas): o Fragments não guarda o guid do CREATE_ITEM,
@@ -411,12 +465,12 @@ function opCorretor(S, mud){
 function seloOps(){
   const s=$('seloOps'), n=ED.ops.length, g=ED.congelado;
   s.style.display=(n||g)?'':'none';
-  s.textContent= g ? (gerAndando(g)?`gerando ${g.revisao_nome}…`:`congelado · ${g.revisao_nome} gerada`) : n+(n>1?' mudanças não publicadas':' mudança não publicada');
+  s.textContent= g ? (g.leitura?'só leitura':g.arquivado?'estudo arquivado':gerAndando(g)?(g.tipo==='estudo'?'gerando IFC de estudo…':`gerando ${g.revisao_nome}…`):`congelado · ${g.revisao_nome} gerada`) : n+(n>1?' mudanças':' mudança')+' no estudo';
   $('btDesf').disabled=!n || ED._ocupado || !!g || !podeDesfazer(ED.ops[n-1]);
   $('btRef').disabled=!ED.refazer.length || ED._ocupado || !!g;
-  const b=$('btGerar');
-  b.disabled=!coord() || !n || !!g || ED._ocupado;
-  b.title=!coord()?'Só o coordenador gera a revisão':(g?txtCongelado():(!n?'Nenhuma mudança para gerar':'Gerar a revisão derivada no CDE'));
+  const b=$('btGerar'), trava=!!g && (g.leitura || g.arquivado || gerAndando(g));
+  b.disabled=ED.leitura || !n || trava || ED._ocupado;
+  b.title=trava?txtCongelado():(!n?'Nenhuma mudança para gerar':'IFC de estudo para repassar, ou nova revisão no CDE (coordenador)');
 }
 
 // ── desenho C: seta + anel + etiqueta (tamanho fixo na tela) ──────────────
@@ -548,7 +602,7 @@ window.painelMarco = function(){
     </div>
     <div class="sc" style="border-bottom:none">${histHtml()}</div>`;
 };
-const PN_MODO={ marco:['pnMarco'], sel:['pnSel','pnEd'], comparar:['pnCmp'] }, BT_MODO={ marco:'btMarco', sel:'btSel', comparar:'btCmp' };
+const PN_MODO={ marco:['pnMarco'], sel:['pnSel','pnEd'], comparar:['pnCmp'], estudos:['pnEst'] }, BT_MODO={ marco:'btMarco', sel:'btSel', comparar:'btCmp', estudos:'btEst' };
 window.recolher = function(sim){ PN_MODO[ED.modo].forEach(id=>{ $(id).style.display=sim?'none':''; }); $(BT_MODO[ED.modo]).classList.toggle('on', !sim); };
 window.usarM2 = function(on){ ED.usarM2=!!on; desenharMarcos(); painelMarco(); };
 const GEO_DICA={ ga:'Clique a ORIGEM do deslocamento (snap: quina, eixo, vértice).', gb:'Clique o DESTINO do deslocamento (snap: quina, eixo, vértice).', pr:'Clique onde fica o canto da base do prisma (snap: quina, eixo, vértice).' };
@@ -604,7 +658,7 @@ window.modo = function(m){
   else {
     (vinhaCmp ? cmpVerTudo(true) : Promise.resolve()).then(()=>{ if(SEL.ids.length && !SEL.isolado) B3.edRealcar(ED.V, 0, SEL.ids); });
     aplicarPrevia();
-    if(m==='marco') painelMarco(); else { painelSel(); painelEd(); selListas().then(()=>{ if(ED.modo==='sel') painelSel(); }); }
+    if(m==='marco') painelMarco(); else if(m==='estudos') painelEst(); else { painelSel(); painelEd(); selListas().then(()=>{ if(ED.modo==='sel') painelSel(); }); }
   }
 };
 // O comparar olha o arquivo COMO ESTÁ: a prévia do marco sai enquanto ele estiver aberto.
@@ -1428,9 +1482,9 @@ function opTexto(o){
 }
 function histHtml(){
   const L=ED.ops, R=ED.refazer, G=ED.congelado, uM=L.map(o=>o.op).lastIndexOf('mover_origem');
-  let h=`<div class="lb">🕘 Histórico <span>${esc(ED.rev?ED.rev.revisao:'')} · no banco</span></div>`;
+  let h=`<div class="lb">🕘 Histórico <span>${ED.est?'◇ '+esc(ED.est.nome):'sem estudo'} · ${esc(ED.rev?ED.rev.revisao:'')}</span></div>`;
   if(G) h+=`<div class="congel">${esc(txtCongelado())}${G.arquivo_novo_id&&!gerAndando(G)?` <a onclick="abrirGerada('${G.id}')">Abrir a ${esc(G.revisao_nome)} ↗</a>`:''}</div>`;
-  if(!L.length && !R.length) h+='<div class="vazio" style="margin-top:6px">O modelo está como o projetista entregou.</div>';
+  if(!L.length && !R.length) h+=`<div class="vazio" style="margin-top:6px">${ED.est?'Estudo sem mudanças: o modelo está como o projetista entregou.':'Modelo do projetista, sem estudo. A primeira mudança cria um estudo.'}</div>`;
   for(let i=L.length-1;i>=0;i--){ const o=L[i], t=opTexto(o), ult=i===L.length-1, sub=o.op==='mover_origem'&&i!==uM;
     const quem=o.autor_nome?`<span class="aut">${esc(o.autor_nome)}</span> · `:'';
     const bt=G ? '<span></span>'
@@ -1439,18 +1493,22 @@ function histHtml(){
     h+=`<div class="op${sub?' subst':''}" onclick="histVer(${i})" title="${o.op!=='mover_origem'&&o.op!=='apagar'?'Clique para selecionar as peças desta mudança':''}"><div><b><span class="n">${i+1}</span>${esc(t.b)}${sub?' <small>(substituída pela mais nova)</small>':''}</b><i>${esc(t.i)}${o._falhou?' · ⚠ não reaplicada na prévia':''}</i><i>${quem}${hora(o.ts)}</i></div>${bt}</div>`; }
   for(let j=R.length-1;j>=0;j--){ const t=opTexto(R[j]), topo=j===R.length-1;
     h+=`<div class="op desf"><div><b>${esc(t.b)}</b><i>desfeita</i></div>${topo&&!G?`<button class="ac" onclick="event.stopPropagation();refazer()">↷ refazer</button>`:'<span></span>'}</div>`; }
-  h+=`<div class="nota">O que aparece é uma prévia: o arquivo do projetista não muda. Quem abre este modelo vê as mesmas mudanças, com o nome de quem fez. Desfazer só a última, e só quem a fez ou o coordenador.${coord()?'':' "Gerar revisão" é do coordenador.'}</div>`;
+  if(!ED.leitura) h+=`<div class="nota">O que aparece é uma prévia: o arquivo do projetista não muda. Quem abre este estudo vê as mesmas mudanças, com o nome de quem fez. Desfazer só a última, e só quem a fez ou o coordenador.${coord()?'':' A saída "Nova revisão no CDE" é do coordenador.'}</div>`;
   if(ED.ger.length){
     h+=`<div class="lb" style="margin-top:12px">Já geradas</div>`;
     for(const g of ED.ger){
       const st=g.status==='erro'||gerParado(g)?`<span class="er">✕ ${gerParado(g)?'sem resposta':'falhou'}</span>`:gerAndando(g)?`<span class="an">◐ gerando</span>`:`<span class="ok">✓</span>`;
+      if(g.tipo==='estudo'){ const v=linkValido(g);
+        h+=`<div class="ger" style="cursor:pointer" onclick="gerarVer('${g.id}')" title="Ver o andamento e o relatório"><div><b>${st} ◇ IFC de estudo</b><i>para: ${esc((g.para_quem||'').slice(0,80))}</i><i>${g.n_ops} mudança${g.n_ops>1?'s':''} · ${hora(g.criado_em)}${g.criado_nome?' · '+esc(g.criado_nome):''}${g.status==='erro'?' · '+esc((g.erro||'').slice(0,90)):g.status==='pronto'?(v?' · link até '+new Date(g.relatorio.expira_em).toLocaleDateString('pt-BR'):' · link expirado'):''}</i></div>
+          ${v?`<a class="ac" href="${esc(g.relatorio.url)}" onclick="event.stopPropagation()" title="Baixar o IFC de estudo">baixar ⬇</a>`:'<span class="ac">ver</span>'}</div>`;
+        continue; }
       h+=`<div class="ger" style="cursor:pointer" onclick="gerarVer('${g.id}')" title="Ver o andamento e o relatório"><div><b>${st} ${esc(g.revisao_nome)}</b><i>${g.n_ops} mudança${g.n_ops>1?'s':''} · ${hora(g.criado_em)}${g.criado_nome?' · '+esc(g.criado_nome):''}${g.status==='erro'?' · '+esc((g.erro||'').slice(0,90)):g.status==='pronto'?' · aguardando validação':''}</i></div>
         ${g.status==='pronto'&&g.arquivo_novo_id?`<button class="ac" onclick="event.stopPropagation();abrirGerada('${g.id}')">abrir ↗</button>`:'<span class="ac">ver</span>'}</div>`;
     }
   }
   return h;
 }
-function redesenharTudo(){ seloOps(); if(ED.modo==='marco') painelMarco(); if(ED.modo==='sel'){ painelSel(); painelEd(); } }
+function redesenharTudo(){ seloOps(); estMarca(); if(ED.modo==='marco') painelMarco(); if(ED.modo==='estudos') painelEst(); if(ED.modo==='sel'){ painelSel(); painelEd(); } }
 // Desfazer = apaga no banco (ifc_op_desfazer) e volta a prévia. Se o banco recusar
 // (outra pessoa mexeu, congelado, sem permissão), a tela não muda.
 window.desfazer = async function(quieto){
@@ -1460,7 +1518,7 @@ window.desfazer = async function(quieto){
   if(!podeDesfazer(op)){ dica(`Só ${op.autor_nome||'quem fez a mudança'} ou o coordenador pode desfazê-la.`, 5000); return false; }
   ocupado(true);
   try{
-    const { error } = await sb.rpc('ifc_op_desfazer', { p_arquivo:ED.arq.id, p_ordem:op.ordem });
+    const { error } = await sb.rpc('ifc_estudo_op_desfazer', { p_estudo:ED.est.id, p_ordem:op.ordem });
     if(error){ dica('Não desfez: '+error.message, 8000); return false; }
     ED.ops.pop();
     if(op.op!=='mover_origem'){ if(op.ini!=null) await edIr(op.ini-1); }
@@ -1549,35 +1607,57 @@ function nomeSugerido(){
 }
 function dlg(html){ $('dlgCx').innerHTML=html; $('dlg').classList.add('on'); }
 window.dlgFechar = function(){ $('dlg').classList.remove('on'); GER.ver=null; };
+// E1: duas saídas. (a) IFC de estudo para repassar — qualquer analista; fora do CDE; não
+// congela; link de 7 dias. (b) Nova revisão no CDE — só coordenador; S0; congela o estudo.
 window.gerarAbrir = function(){
-  if(!coord()){ dica('Só o coordenador gera a revisão.'); return; }
-  if(ED.congelado){ dica(txtCongelado(), 6000); return; }
-  if(!ED.ops.length || ED._ocupado) return;
-  const nome=nomeSugerido(), uM=ED.ops.map(o=>o.op).lastIndexOf('mover_origem');
+  if(ED.leitura) return;
+  const g=ED.congelado;
+  if(g && (g.arquivado || gerAndando(g))){ dica(txtCongelado(), 6000); return; }
+  if(!ED.est || !ED.ops.length || ED._ocupado) return;
+  const podeRev=coord() && !g, uM=ED.ops.map(o=>o.op).lastIndexOf('mover_origem');
   const lista=ED.ops.map((o,i)=>{ const t=opTexto(o), sub=o.op==='mover_origem'&&i!==uM;
     return `<div class="etp${sub?' pend':''}"><span class="s">${i+1}</span><span>${esc(t.b)} <small>${esc(t.i)}${sub?' · substituída, vale a última':''}</small></span><small>${o.op==='mover_origem'?'modelo':(o.n||0).toLocaleString('pt-BR')}</small></div>`; }).join('');
-  dlg(`<div class="hd">⬇ Gerar revisão derivada <small>coordenador</small></div>
-    <div class="sc">
-      <div class="fld"><label>Arquivo de origem</label><div class="mono" style="color:var(--txt);font-size:12.5px">${esc(ED.doc.codigo)} · ${esc(ED.rev.revisao)}</div></div>
-      <div class="fld" style="margin-top:9px;width:160px"><label>Revisão nova</label><input id="gNome" value="${esc(nome)}" maxlength="20" oninput="document.getElementById('gBt').textContent='Gerar '+(this.value||'').trim().toUpperCase()"></div>
-      <div class="fld" style="margin-top:9px"><label>Motivo *</label><textarea id="gMot" class="inp" maxlength="600" placeholder="Por que o modelo foi editado (vai no relatório e, depois, ao projetista)"></textarea></div>
+  dlg(`<div class="hd">⬇ Gerar IFC do estudo “${esc(ED.est.nome)}” <small>base ${esc(ED.rev.revisao)}</small></div>
+    <div class="sc"><div class="lb">Para quê?</div>
+      <div class="est" id="gOpE" onclick="gerarSaida('estudo')"><b>◇ IFC de estudo — para repassar</b><span class="tagE on">padrão</span><i>Para o projetista trabalhar em cima (linkar no Revit, conferir no Navisworks). <b>Não entra no CDE</b> e não vira revisão; o estudo continua editável. O cabeçalho do IFC diz “ESTUDO — não é revisão”. Link de download por 7 dias; depois é só gerar de novo.</i></div>
+      <div class="est${podeRev?'':' off'}" id="gOpR" ${podeRev?`onclick="gerarSaida('revisao')"`:''}><b>⬇ Nova revisão no CDE</b><span class="tagE">coordenador</span><i>Entra no mesmo documento como recebida (S0), não vigente, e é convertida para o 3D. Vira oficial só quando o projetista validar. <b>Congela este estudo.</b>${podeRev?'':(g?` Este estudo já virou a ${esc(g.revisao_nome)}.`:' Só o coordenador gera.')}</i></div>
     </div>
+    <div class="sc" id="gCampos"></div>
     <div class="sc"><div class="lb">Vai aplicar ${ED.ops.length} mudança${ED.ops.length>1?'s':''}, na ordem</div>${lista}</div>
     <div class="sc" style="border-bottom:none">
-      <div class="nota">• O IFC ${esc(ED.rev.revisao)} do projetista <b>não muda</b>. A revisão nova é um arquivo novo, igual ao ${esc(ED.rev.revisao)} byte a byte fora das linhas alteradas, com o carimbo "editado no Auria Build" no cabeçalho.<br>
-      • Entra no CDE no mesmo documento, como <b>revisão recebida (S0)</b>: não vira vigente. Publicar depende da validação do projetista.<br>
-      • As peças são achadas pelo GlobalId. Depois de gerar, este histórico congela e a edição continua na revisão nova.</div>
-      <div class="acoes"><button class="bt" onclick="dlgFechar()">Cancelar</button><button class="bt p" id="gBt" onclick="gerarConfirmar()">Gerar ${esc(nome)}</button></div>
+      <div class="nota">• O IFC ${esc(ED.rev.revisao)} do projetista <b>não muda</b>: o novo é outro arquivo, igual ao ${esc(ED.rev.revisao)} byte a byte fora das linhas alteradas.<br>
+      • As peças são achadas pelo GlobalId; o servidor relê o IFC novo e confere cada mudança antes de entregar.</div>
+      <div class="acoes"><button class="bt" onclick="dlgFechar()">Cancelar</button><button class="bt p" id="gBt" onclick="gerarConfirmar()">Gerar IFC de estudo</button></div>
     </div>`);
+  gerarSaida('estudo');
+};
+window.gerarSaida = function(sa){
+  GER.saida=sa; $('gOpE').classList.toggle('on', sa==='estudo'); $('gOpR').classList.toggle('on', sa==='revisao');
+  const nome=nomeSugerido();
+  $('gCampos').innerHTML = sa==='estudo'
+    ? `<div class="fld"><label>Para quem / motivo *</label><textarea id="gMot" class="inp" maxlength="600" placeholder="ex.: Projetista EST (Fulano) — posição do shaft para incorporar na R06"></textarea></div>
+       <div class="nota">O repasse fica registrado no estudo: quem gerou, quando, para quem e com quais mudanças.</div>`
+    : `<div class="fld" style="width:160px"><label>Revisão nova</label><input id="gNome" value="${esc(nome)}" maxlength="20" oninput="document.getElementById('gBt').textContent='Gerar '+(this.value||'').trim().toUpperCase()"></div>
+       <div class="fld" style="margin-top:9px"><label>Motivo *</label><textarea id="gMot" class="inp" maxlength="600" placeholder="Por que o modelo foi editado (vai no relatório e, depois, ao projetista)"></textarea></div>`;
+  $('gBt').textContent = sa==='estudo' ? 'Gerar IFC de estudo' : 'Gerar '+nome;
   setTimeout(()=>{ const m=$('gMot'); if(m) m.focus(); }, 30);
 };
 window.gerarConfirmar = async function(){
-  const nome=($('gNome').value||'').trim().toUpperCase(), mot=($('gMot').value||'').trim();
+  const mot=($('gMot').value||'').trim();
+  if(GER.saida==='estudo'){
+    if(mot.length<5){ dica('Escreva para quem e o motivo.'); $('gMot').focus(); return; }
+    $('gBt').disabled=true; $('gBt').textContent='Pedindo…';
+    const { data:id, error } = await sb.rpc('ifc_estudo_gerar_ifc', { p_estudo:ED.est.id, p_para:mot });
+    if(error){ $('gBt').disabled=false; $('gBt').textContent='Gerar IFC de estudo'; dica('Não gerou: '+error.message, 9000); return; }
+    try{ await opsCarregar(); }catch(_){}
+    redesenharTudo(); gerarVer(id); return;
+  }
+  const nome=($('gNome').value||'').trim().toUpperCase();
   if(!/^[A-Z0-9][A-Z0-9._-]{0,19}$/.test(nome)){ dica('Nome de revisão inválido (ex.: R05-E1).'); $('gNome').focus(); return; }
   if(ED.revsDoc.some(r=>String(r).toUpperCase()===nome)){ dica(`A revisão ${nome} já existe neste documento.`); $('gNome').focus(); return; }
   if(mot.length<5){ dica('Escreva o motivo.'); $('gMot').focus(); return; }
   $('gBt').disabled=true; $('gBt').textContent='Pedindo…';
-  const { data:id, error } = await sb.rpc('ifc_gerar_revisao', { p_arquivo:ED.arq.id, p_revisao:nome, p_motivo:mot });
+  const { data:id, error } = await sb.rpc('ifc_estudo_gerar_revisao', { p_estudo:ED.est.id, p_revisao:nome, p_motivo:mot });
   if(error){ $('gBt').disabled=false; $('gBt').textContent='Gerar '+nome; dica('Não gerou: '+error.message, 9000); return; }
   ED.revsDoc.push(nome);
   try{ await opsCarregar(); }catch(_){}
@@ -1585,36 +1665,44 @@ window.gerarConfirmar = async function(){
   gerarVer(id);
 };
 // Acompanha um pedido: lê o pedido e, quando a revisão nasce, o 3D dela (frag_status).
-const GER={ ver:null, t:0 };
+const GER={ ver:null, t:0, saida:'estudo' };
 const ETAPAS=['Baixar o IFC original','Aplicar as mudanças','Conferir: reler o IFC novo e checar cada mudança','Gravar a revisão no CDE','Converter para o 3D'];
+const ETAPAS_E=['Baixar o IFC original','Aplicar as mudanças','Conferir: reler o IFC novo e checar cada mudança','Gravar o IFC de estudo (fora do CDE)'];
 function etapaIdx(g, a){
   if(g.status==='fila') return -1;
   if(g.status==='processando'){ const e=g.etapa||''; return /^aplicando/.test(e)?1:/^conferindo/.test(e)?2:/^gravando/.test(e)?3:0; }
-  if(g.status==='pronto') return a&&a.frag_status==='pronto' ? 5 : 4;
+  if(g.status==='pronto') return g.tipo==='estudo' ? 4 : (a&&a.frag_status==='pronto' ? 5 : 4);
   return -1;
 }
+const linkValido=(g)=> !!g && g.status==='pronto' && !!(g.relatorio&&g.relatorio.url) && Date.parse(g.relatorio.expira_em||0)>Date.now();
+window.copiarLinkIfc = function(id){ const g=ED.ger.find(x=>x.id===id); if(!linkValido(g)) return;
+  navigator.clipboard.writeText(g.relatorio.url).then(()=>dica('Link copiado. Quem tiver o link baixa o IFC de estudo até '+new Date(g.relatorio.expira_em).toLocaleDateString('pt-BR')+'.', 6000), ()=>dica('Não copiou.')); };
 window.gerarVer = async function(id){
   GER.ver=id; clearTimeout(GER.t);
   const { data:g } = await sb.from('cde_ifc_geracao_auria').select('*').eq('id',id).maybeSingle();
   if(!g || GER.ver!==id) return;
   let a=null;
   if(g.arquivo_novo_id){ const r=await sb.from('cde_arquivo_auria').select('id,frag_status,frag_progress,frag_error').eq('id',g.arquivo_novo_id).maybeSingle(); a=r.data; }
-  const i=etapaIdx(g,a), R=g.relatorio||{}, sg=R.seg||{};
+  const ehE=g.tipo==='estudo', ETP=ehE?ETAPAS_E:ETAPAS, i=etapaIdx(g,a), R=g.relatorio||{}, sg=R.seg||{}, tit=ehE?'IFC de estudo':g.revisao_nome;
   const det=[ sg.baixar!=null?`${R.mb_origem} MB · ${sg.baixar} s`:'', sg.aplicar!=null?`${(R.linhas_trocadas||0).toLocaleString('pt-BR')} linhas trocadas, ${(R.linhas_novas||0).toLocaleString('pt-BR')} novas · ${sg.aplicar} s`:'',
-    sg.conferir!=null?`${confN(R.conferencia).toLocaleString('pt-BR')} peças conferidas · ${sg.conferir} s`:'', g.revisao_id?'S0 · recebida':'',
+    sg.conferir!=null?`${confN(R.conferencia).toLocaleString('pt-BR')} peças conferidas · ${sg.conferir} s`:'', ehE?(R.mb_novo?R.mb_novo+' MB':''):(g.revisao_id?'S0 · recebida':''),
     a ? (a.frag_status==='pronto'?'pronto':a.frag_status==='erro'?'falhou':(a.frag_progress!=null?a.frag_progress+'%':'na fila')) : '' ];
   const fErr=!!(a&&a.frag_status==='erro'), iErr= g.status==='erro' ? etapaAntesErro(g) : fErr ? 4 : -1;
-  const etapas=ETAPAS.map((t,k)=>{ const cls= iErr>=0 ? (k<iErr?'ok':k===iErr?'err':'pend') : (k<i?'ok':k===i?'at':'pend');
+  const etapas=ETP.map((t,k)=>{ const cls= iErr>=0 ? (k<iErr?'ok':k===iErr?'err':'pend') : (k<i?'ok':k===i?'at':'pend');
     const s= cls==='ok'?'✓':cls==='at'?'◐':cls==='err'?'✕':'○';
     return `<div class="etp ${cls}"><span class="s">${s}</span><span>${t}</span><small>${esc(det[k]||'')}</small></div>`; }).join('');
-  const fim=i===5;
+  const fim=i===ETP.length;
   let corpo;
-  if(g.status==='erro') corpo=`<div class="aviso"><b>Não gerou.</b> ${esc(g.erro||'')}<br>O histórico não congelou: dá para corrigir e gerar de novo.</div>`;
+  if(g.status==='erro') corpo=`<div class="aviso"><b>Não gerou.</b> ${esc(g.erro||'')}<br>${ehE?'Nada foi gravado: dá para gerar de novo.':'O estudo não congelou: dá para corrigir e gerar de novo.'}</div>`;
+  else if(fim && ehE) corpo = linkValido(g)
+    ? `<div class="congel"><b>✓ IFC de estudo pronto.</b> ${g.n_ops} mudança${g.n_ops>1?'s':''} aplicada${g.n_ops>1?'s':''} e conferida${g.n_ops>1?'s':''}. Fora do CDE; o link vale até ${new Date(R.expira_em).toLocaleString('pt-BR')}.<br>Para: ${esc(g.para_quem||'')}</div>
+      <div class="acoes"><a class="bt p" href="${esc(R.url)}">⬇ Baixar ${esc(R.nome_arquivo||'IFC')}</a><button class="bt" onclick="copiarLinkIfc('${g.id}')">Copiar link</button><button class="bt" onclick="gerarRelatorio('${g.id}')">Relatório</button></div>`
+    : `<div class="aviso">O link deste IFC de estudo expirou (7 dias) e o arquivo foi apagado. Gere de novo por ⬇ Gerar IFC… — as mudanças continuam no estudo.</div><div class="acoes"><button class="bt" onclick="gerarRelatorio('${g.id}')">Relatório</button></div>`;
   else if(a&&a.frag_status==='erro') corpo=`<div class="aviso"><b>A revisão ${esc(g.revisao_nome)} foi criada no CDE, mas a conversão para o 3D falhou.</b> ${esc(a.frag_error||'')}</div>`;
   else if(fim) corpo=`<div class="congel"><b>✓ ${esc(g.revisao_nome)} pronta.</b> ${g.n_ops} mudança${g.n_ops>1?'s':''} aplicada${g.n_ops>1?'s':''} e conferida${g.n_ops>1?'s':''} no IFC novo.</div>
       <div class="acoes"><button class="bt p" onclick="abrirGerada('${g.id}')">Abrir ${esc(g.revisao_nome)} no editor ↗</button><button class="bt" onclick="abrirGerada('${g.id}',true)">⇄ Comparar ${esc(ED.rev.revisao)} × ${esc(g.revisao_nome)}</button><button class="bt" onclick="gerarRelatorio('${g.id}')">Relatório</button></div>`;
   else corpo=`<div class="nota">O trabalho é do servidor: fechar a aba não interrompe. O selo da barra mostra o andamento.</div>`;
-  dlg(`<div class="hd">⬇ ${fim?'':'Gerando '}${esc(g.revisao_nome)}${fim?' · pronta':'…'} <small>${esc(g.criado_nome||'')} · ${hora(g.criado_em)}</small></div>
+  dlg(`<div class="hd">⬇ ${fim?'':'Gerando '}${esc(tit)}${fim?(ehE?' · pronto':' · pronta'):'…'} <small>${esc(g.criado_nome||'')} · ${hora(g.criado_em)}</small></div>
     <div class="sc">${g.status==='fila'?'<div class="etp at"><span class="s">◐</span><span>Aguardando o servidor</span><small></small></div>':''}${etapas}</div>
     <div class="sc" style="border-bottom:none">${corpo}<div class="acoes"><button class="bt" onclick="dlgFechar()">Fechar</button></div></div>`);
   if(!fim && iErr<0) GER.t=setTimeout(()=>{ if(GER.ver===id) gerarVer(id); }, 3000);
@@ -1622,7 +1710,7 @@ window.gerarVer = async function(id){
   const ant=ED.ger.find(x=>x.id===id);
   if(!ant || ant.status!==g.status || ant.arquivo_novo_id!==g.arquivo_novo_id){ try{ await opsCarregar(); }catch(_){} redesenharTudo(); }
 };
-window.seloClique = function(){ if(ED.congelado) gerarVer(ED.congelado.id); else verHistorico(); };
+window.seloClique = function(){ if(ED.congelado && ED.congelado.id) gerarVer(ED.congelado.id); else if(ED.leitura) modo('estudos'); else verHistorico(); };
 function etapaAntesErro(g){ const e=g.etapa||''; return /^aplicando/.test(e)?1:/^conferindo/.test(e)?2:/^gravando/.test(e)?3:0; }
 window.abrirGerada = function(id, comparar){
   const g=ED.ger.find(x=>x.id===id); if(!g||!g.arquivo_novo_id) return;
@@ -1643,9 +1731,11 @@ window.gerarRelatorio = function(id){
       : /^(mover|apagar|duplicar|prisma)$/.test(m.op) ? detGeo(m)
       : d ? `${d.pecas} peça(s)${d.faltam?` · ${d.faltam} GlobalId não achado`:''} · ${d.valores} valor(es) novo(s) · Pset ${d.psetsTrocados} trocado(s), ${d.psetsClonados} clonado(s), ${d.psetsNovos} novo(s)` : '';
     return `${i+1}. ${m.resumo} — ${o}${m.autor?' · '+m.autor:''}${m.em?' '+hora(m.em):''}`; });
-  dlg(`<div class="hd">Relatório · ${esc(g.revisao_nome)} ← ${esc(R.origem&&R.origem.revisao||ED.rev.revisao)} <small>fica anexo à revisão</small></div>
-    <div class="sc"><div class="rel">gerada por ${esc(R.gerado_por||g.criado_nome||'')} em ${esc(R.gerado_em?new Date(R.gerado_em).toLocaleString('pt-BR'):'')}
-motivo: ${esc(R.motivo||g.motivo||'')}
+  const ehE=g.tipo==='estudo';
+  dlg(`<div class="hd">Relatório · ${ehE?'IFC de estudo':esc(g.revisao_nome)} ← ${esc(R.origem&&R.origem.revisao||ED.rev.revisao)} <small>${ehE?'registro do repasse':'fica anexo à revisão'}</small></div>
+    <div class="sc"><div class="rel">${ehE?`estudo: ${esc(R.estudo&&R.estudo.nome||'')} (não é revisão, fora do CDE)
+`:''}gerad${ehE?'o':'a'} por ${esc(R.gerado_por||g.criado_nome||'')} em ${esc(R.gerado_em?new Date(R.gerado_em).toLocaleString('pt-BR'):'')}
+${ehE?'para quem / motivo':'motivo'}: ${esc(R.motivo||g.motivo||'')}
 
 ${esc(linhas.join('\n'))}
 
@@ -1654,14 +1744,91 @@ arquivo: ${R.mb_origem} MB → ${R.mb_novo} MB · ${(R.linhas_trocadas||0).toLoc
     <div class="sc" style="border-bottom:none"><div class="acoes"><button class="bt" onclick="gerarCsv('${g.id}')">GlobalIds por mudança (.csv)</button><button class="bt" onclick="gerarVer('${g.id}')">Voltar</button><button class="bt" onclick="dlgFechar()">Fechar</button></div></div>`);
 };
 window.gerarCsv = async function(id){
-  const { data:L, error } = await sb.from('cde_ifc_operacao_auria').select('ordem,op').eq('geracao_id',id).order('ordem');
+  const g0=ED.ger.find(x=>x.id===id);
+  let qy=sb.from('cde_ifc_operacao_auria').select('ordem,op');
+  qy = g0 && g0.estudo_id && g0.ate_ordem ? qy.eq('estudo_id',g0.estudo_id).lte('ordem',g0.ate_ordem) : qy.eq('geracao_id',id);
+  const { data:L, error } = await qy.order('ordem');
   if(error){ dica('Não leu: '+error.message); return; }
   const lin=['mudanca;globalid'];
   (L||[]).forEach(l=>{ (l.op.guids||[]).forEach(gu=>lin.push(l.ordem+';'+gu)); });
   const g=ED.ger.find(x=>x.id===id), a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([lin.join('\r\n')], { type:'text/csv' }));
-  a.download=`${ED.doc.codigo}-${g?g.revisao_nome:'edicao'}-globalids.csv`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+  a.download=`${ED.doc.codigo}-${g?(g.tipo==='estudo'?'estudo':g.revisao_nome):'edicao'}-globalids.csv`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
 };
+
+// ── E1: ESTUDOS DO MODELO ─────────────────────────────────────────────────
+// Estudo = mudanças com nome sobre esta revisão; ver = reaplicar (sem IFC). Trocar de
+// estudo recarrega a página (a prévia do Fragments sai limpa). Banco: ifc_estudo_*.
+function estMarca(){
+  const m=$('marcaEst'); if(!m) return; const E=ED.est;
+  if(!E){ m.style.display='none'; return; }
+  m.style.display='';
+  m.innerHTML=`◇ ESTUDO · ${esc(E.nome)}<small>não é revisão · sobre a ${esc(ED.rev.revisao)} do projetista${E.status!=='ativo'?' · arquivado':''}${ED.leitura?' · só leitura':''}</small>`;
+}
+function painelEst(){
+  const L=ED.estudos, at=L.filter(e=>e.status==='ativo'), arq=L.filter(e=>e.status!=='ativo'), E=ED.est;
+  const virou=(e)=>ED.gerTodas.find(g=>g.estudo_id===e.id&&g.tipo!=='estudo'&&g.status!=='erro');
+  const rep=(e)=>ED.gerTodas.filter(g=>g.estudo_id===e.id&&g.tipo==='estudo'&&g.status==='pronto').length;
+  const card=(e)=>{ const v=virou(e), on=!!E&&E.id===e.id, r=rep(e);
+    const tag= on?'<span class="tagE on">aberto</span>' : v?`<span class="tagE">virou ${esc(v.revisao_nome)}</span>` : e.status!=='ativo'?'<span class="tagE">arquivado</span>' : e.compartilhado?'<span class="tagE">compartilhado</span>':'';
+    return `<div class="est${on?' on':''}" ${on?'':`onclick="estAbrir('${e.id}')" title="Abrir este estudo"`}><b>${esc(e.nome)}</b>${tag}<i>${esc(e.criado_nome||'')} · ${hora(e.atualizado_em||e.criado_em)}${on?` · ${ED.ops.length} mudança${ED.ops.length===1?'':'s'}`:''}${e.compartilhado?' · compartilhado com o projetista':''}${r?` · ${r} IFC${r>1?'s':''} repassado${r>1?'s':''}`:''}</i></div>`; };
+  let h=`<div class="hd">◇ Estudos deste modelo <small>${esc(ED.rev.revisao)}</small></div><div class="sc">`;
+  h+=`<div class="est${!E?' on':''}" ${E?`onclick="estAbrir('0')" title="Ver o modelo como o projetista entregou"`:''}><b>Modelo do projetista</b><span class="tagE">${esc(ED.rev.revisao)}</span><i>como o projetista entregou, sem mudanças</i></div>`;
+  h+=at.map(card).join('');
+  if(!ED.leitura) h+=`<div class="acoes"><button class="bt" onclick="estNovo()" ${at.length>=10?'disabled title="Limite de 10 estudos ativos: arquive um"':''}>＋ Novo estudo</button>${E?`<button class="bt" onclick="estCopiar()" ${at.length>=10?'disabled':''} title="Novo estudo com as mesmas mudanças deste">⧉ Copiar este</button>`:''}</div>`;
+  if(arq.length) h+=`<details style="margin-top:8px" ${E&&E.status!=='ativo'?'open':''}><summary style="cursor:pointer;color:var(--mut)">Arquivados (${arq.length})</summary>${arq.map(card).join('')}</details>`;
+  h+='</div>';
+  if(E && !ED.leitura){
+    const dono=E.criado_por===ED.user.id || coord(), g=ED.congelado, trava=!!g&&(g.arquivado||gerAndando(g));
+    h+=`<div class="sc"><div class="lb">${esc(E.nome)}<span>${E.status==='ativo'?'ativo':'arquivado'}</span></div>
+      <div class="nota" style="margin-top:0">Quem vê: <b style="color:var(--txt)">coordenação e analistas</b>${E.compartilhado?' · <span style="color:var(--lar)">+ o projetista que já vê este modelo no CDE (só leitura)</span>':''}. Setor e obra nunca veem estudo.</div>
+      <div class="acoes">
+        ${dono?`<button class="bt" onclick="estCompartilhar(${!E.compartilhado})">${E.compartilhado?'Parar de compartilhar':'Compartilhar com o projetista'}</button>`:''}
+        ${E.compartilhado?'<button class="bt" onclick="estCopiarLink()" title="Link do estudo no Auria (pede login)">Copiar link</button>':''}
+        ${dono?`<button class="bt" onclick="estRenomear()">Renomear</button><button class="bt" onclick="estArquivar(${E.status==='ativo'})">${E.status==='ativo'?'Arquivar':'Reativar'}</button>`:''}
+        <button class="bt p" onclick="gerarAbrir()" ${!ED.ops.length||trava||ED._ocupado?'disabled':''} title="${trava?esc(txtCongelado()):(!ED.ops.length?'Nenhuma mudança para gerar':'')}">⬇ Gerar IFC…</button>
+      </div>
+      <div class="aviso"><b>Gerar IFC só quando o arquivo precisa sair do sistema</b> (projetista, Revit, revisão oficial). Para ver, apresentar e comparar, o estudo basta.</div></div>`;
+  }
+  if(ED.leitura) h+=`<div class="sc"><div class="nota" style="margin-top:0">Estudo da coordenação, compartilhado com você para ver. <b>Não é revisão</b>: nada muda no seu arquivo nem no CDE.</div></div>`;
+  if(E) h+=`<div class="sc" style="border-bottom:none">${histHtml()}</div>`;
+  $('pnEst').innerHTML=h;
+}
+window.estAbrir = function(id){
+  if(ED._ocupado){ dica('Aguarde a mudança em andamento.'); return; }
+  try{ localStorage.setItem(ESTK(), id); }catch(_){}
+  location.href=urlEstudo(id);
+};
+async function estCriar(nome, copiar){
+  const { data:id, error } = await sb.rpc('ifc_estudo_criar', { p_arquivo:ED.arq.id, p_nome:nome, p_copiar:copiar||null });
+  if(error){ dica('Não criou: '+error.message, 8000); return; }
+  estAbrir(id);
+}
+window.estNovo = function(){
+  const n=prompt('Nome do estudo novo (começa sem mudanças, sobre a '+ED.rev.revisao+' do projetista):', 'Estudo '+(ED.estudos.length+1));
+  if(n && n.trim()) estCriar(n.trim(), null);
+};
+window.estCopiar = function(){ if(!ED.est) return;
+  const n=prompt('Nome da cópia (leva as '+ED.ops.length+' mudança(s) de “'+ED.est.nome+'”):', ('Cópia de '+ED.est.nome).slice(0,80));
+  if(n && n.trim()) estCriar(n.trim(), ED.est.id);
+};
+async function estAlterar(campos, ok){
+  const { error } = await sb.rpc('ifc_estudo_alterar', { p_estudo:ED.est.id, ...campos });
+  if(error){ dica('Não alterou: '+error.message, 8000); return false; }
+  try{ await opsCarregar(); }catch(_){}
+  redesenharTudo(); if(ok) dica(ok, 6000); return true;
+}
+window.estCompartilhar = function(on){
+  if(on && !confirm('O projetista que já vê este modelo no CDE vai poder abrir este estudo, só para ver (não edita, não baixa IFC). Compartilhar?')) return;
+  estAlterar({ p_compartilhado:!!on }, on?'Compartilhado. Use "Copiar link" para mandar ao projetista.':'O projetista não vê mais este estudo.');
+};
+window.estCopiarLink = function(){ if(!ED.est) return;
+  navigator.clipboard.writeText(new URL(urlEstudo(ED.est.id), location.href).href).then(()=>dica('Link do estudo copiado (o projetista entra com o login dele).', 5000), ()=>dica('Não copiou.')); };
+window.estRenomear = function(){ if(!ED.est) return;
+  const n=prompt('Novo nome do estudo:', ED.est.nome); if(n && n.trim() && n.trim()!==ED.est.nome) estAlterar({ p_nome:n.trim() }, 'Estudo renomeado.'); };
+window.estArquivar = function(arquivar){ if(!ED.est) return;
+  if(arquivar && !confirm('Arquivar “'+ED.est.nome+'”? Sai da lista e para de ser editável; continua guardado e pode ser reativado.')) return;
+  estAlterar({ p_status:arquivar?'arquivado':'ativo' }, arquivar?'Estudo arquivado.':'Estudo reativado.'); };
 
 // ── clique no 3D ──────────────────────────────────────────────────────────
 async function aoSelecionar(V, ev){
@@ -1691,7 +1858,8 @@ async function iniciar(){
   try{ const r=await sb.auth.getSession(); session=r.data&&r.data.session; }catch(_){}
   if(!session){ location.replace('./?next='+encodeURIComponent('editor_ifc.html'+location.search)); return; }
   const { data:perfil } = await sb.from('usuarios_auria').select('nome,role').eq('id',session.user.id).maybeSingle();
-  if(!perfil || perfil.role!=='analista'){ parar('O editor de modelos é da coordenação (analista).<br><a href="./" style="color:#9EC1FF">Voltar</a>'); return; }
+  const ehProj = !!perfil && perfil.role==='projetista';   // E1: projetista só vê estudo compartilhado
+  if(!perfil || (perfil.role!=='analista' && !ehProj)){ parar('O editor de modelos é da coordenação (analista).<br><a href="./" style="color:#9EC1FF">Voltar</a>'); return; }
   ED.user={ id:session.user.id, nome:perfil.nome||session.user.email };
   const arqId=new URLSearchParams(location.search).get('arq');
   if(!arqId){ parar('Abra o editor pelo App (botão direito no modelo → "Editar modelo ↗") ou pelo CDE (⋮ do modelo → "Comparar revisões IFC ↗").'); return; }
@@ -1701,26 +1869,34 @@ async function iniciar(){
   const { data:rev } = await sb.from('cde_revisao_auria').select('id,revisao,documento_id').eq('id',arq.revisao_id).maybeSingle();
   const { data:doc } = rev ? await sb.from('cde_documento_auria').select('id,codigo,titulo,empreendimento_id').eq('id',rev.documento_id).maybeSingle() : { data:null };
   if(!doc){ parar('Modelo sem documento no CDE.'); return; }
-  const { data:vin } = await sb.from('analista_empreendimento_auria').select('papel,ativo').eq('analista_id',ED.user.id).eq('empreendimento_id',doc.empreendimento_id).eq('ativo',true).maybeSingle();
-  if(!vin){ parar('Você não está vinculado a este empreendimento.'); return; }
+  let vin=null;
+  if(ehProj) ED.leitura=true;
+  else {
+    ({ data:vin } = await sb.from('analista_empreendimento_auria').select('papel,ativo').eq('analista_id',ED.user.id).eq('empreendimento_id',doc.empreendimento_id).eq('ativo',true).maybeSingle());
+    if(!vin){ parar('Você não está vinculado a este empreendimento.'); return; }
+  }
   const { data:emp } = await sb.from('empreendimentos_auria').select('id,nome,origem_ref,origem_ref_arquivo_id').eq('id',doc.empreendimento_id).maybeSingle();
-  Object.assign(ED, { arq, rev, doc, emp, papel:vin.papel||'coordenador', marco:emp&&emp.origem_ref||null });
+  Object.assign(ED, { arq, rev, doc, emp, papel:ehProj?'leitura':(vin.papel||'coordenador'), marco:emp&&emp.origem_ref||null });
   ED.mc = (arq.ifc_meta && arq.ifc_meta.map_conversion) || null;
   ED.usarM2 = !!(ED.marco && ED.marco.m2);
   document.title='Editor IFC · '+doc.codigo+(rev.revisao?' '+rev.revisao:'');
   $('tbCod').textContent=doc.codigo+(rev.revisao?' · '+rev.revisao:'');
-  $('hEmp').textContent=emp?emp.nome:''; $('uNome').textContent=ED.user.nome; $('uPapel').textContent=coord()?'Coordenador':'Analista';
+  $('hEmp').textContent=emp?emp.nome:''; $('uNome').textContent=ED.user.nome; $('uPapel').textContent=ED.leitura?'Projetista · só leitura':coord()?'Coordenador':'Analista';
   try{ await opsCarregar(); }catch(e){ parar('Não leu o histórico de mudanças: '+esc(e.message||e)); return; }
+  if(ED.leitura && !ED.estudos.length){ parar('Nenhum estudo deste modelo está compartilhado com você.<br><a href="./" style="color:#9EC1FF">Voltar</a>'); return; }
+  try{ localStorage.setItem(ESTK(), ED.est?ED.est.id:'0'); }catch(_){}
+  if(ED.leitura) ['btMarco','btSel','btPrisma','btCmp','btDesf','btRef','btHist','btGerar'].forEach(id=>{ const b=$(id); if(b) b.style.display='none'; });
+  estMarca();
   { const { data:rd } = await sb.from('cde_revisao_auria').select('revisao').eq('documento_id',doc.id); ED.revsDoc=(rd||[]).map(r=>r.revisao); }
   $('carregando').style.display='none'; $('app').style.display='flex';
-  seloOps(); painelMarco();
+  seloOps(); if(ED.leitura) modo('estudos'); else painelMarco();
 
   try{
     ED.V=await B3.criar($('cena'), { on:{ selecionar:aoSelecionar, dica:(t)=>dica(t) } });
   }catch(e){ parar(esc(e.message||e)); return; }
   // hover do snap só enquanto espera o clique do marco
   ED.V.canvas.addEventListener('pointermove', (e)=>{ if(ED.armado) B3.snapHover(ED.V, e, ()=>!!ED.armado).catch(()=>{}); });
-  ED.V.canvas.addEventListener('contextmenu', (e)=>{ aoBotaoDireito(e).catch(()=>{}); });
+  ED.V.canvas.addEventListener('contextmenu', (e)=>{ if(ED.leitura){ e.preventDefault(); return; } aoBotaoDireito(e).catch(()=>{}); });
   document.addEventListener('pointerdown', (e)=>{ if(CTX && !$('ctx').contains(e.target)) ctxFechar(); });
   document.addEventListener('keydown', (e)=>{
     const campo=/^(INPUT|SELECT|TEXTAREA)$/.test((document.activeElement||{}).tagName||'');
@@ -1744,6 +1920,7 @@ async function iniciar(){
   if(new URLSearchParams(location.search).get('modo')==='comparar'){ modo('comparar'); dica('Modelo aberto. Escolha a revisão e clique em Comparar.', 6000); window._ED=ED; return; }
   if(ED.ops.length) aplicarPrevia(); else desenharMarcos();
   window._ED=ED;   // depuração
+  if(ED.leitura){ limparMarcos(); dica(ED.est?`Estudo “${ED.est.nome}” aberto, só para ver. Não é revisão.`:'Modelo do projetista, sem estudo.', 6000); return; }
   dica(ED.marco ? 'Modelo aberto. Marque o M1 no mesmo ponto físico do marco.' : (coord()?'Modelo aberto. Cadastre o marco do empreendimento (do BEP) no painel.':'Modelo aberto. O marco do empreendimento ainda não foi cadastrado pelo coordenador.'), 6000);
 }
 iniciar().catch(e=>parar('Erro ao abrir o editor: '+esc(e.message||e)));
