@@ -176,6 +176,12 @@ export async function carregar(V, modelos, msg){
     V.modelos.push(w);
     V.scene.add(model.object);
   }
+  // estudo do modelo (E2): as mudanças do editor entram por cima, sem IFC
+  for(let i=0;i<V.modelos.length;i++){ const w=V.modelos[i];
+    if(w.estudo && !w._est && (w.estudo.ops||[]).length){
+      w.estudo={ ...w.estudo, ops:JSON.parse(JSON.stringify(w.estudo.ops)) };
+      try{ await estAplicar(V, i, w.estudo.ops, { msg:aviso, nome:w.estudo.nome, fixar:true }); }catch(e){ console.warn('estudo:', e); }
+      if(V._job!==meu || !V.vivo) return; } }
   redimensionar(V);
   enquadrar(V);
   _reposicionarGrade(V);   // baseCoordinates já existe após a carga
@@ -212,10 +218,14 @@ let _seq=0; function opts_id(V){ return V._id || (V._id='v'+(++_seq)); }
 //  O download é paralelo; a montagem, um modelo por vez (como em carregar()).
 export function adicionarModelo(V, m, msg){
   const id = m.id||m.nome;
-  if(V._guardados && V._guardados.has(id)) return recuperarUm(V, id);   // guardado: volta sem baixar
+  // guardado: volta sem baixar — se for o mesmo estudo (E2); com outro estudo, monta de novo
+  const g = V._guardados && V._guardados.get(id);
+  const _estId = w=> (w && w.estudo && w.estudo.id) || null;
+  if(g && _estId(g)===_estId(m)) return recuperarUm(V, id);
   V._entrando = V._entrando || new Map();
   if(V._entrando.has(id)) return V._entrando.get(id);   // pedido repetido: mesma carga
-  const p = _adicionar(V, m, msg).finally(()=>V._entrando.delete(id));
+  const solta = g ? (async()=>{ V._guardados.delete(id); await _estSoltarDeltas(V, g.model.modelId); try{ await g.model.dispose(); }catch(_){} })() : Promise.resolve();
+  const p = solta.then(()=>_adicionar(V, m, msg)).finally(()=>V._entrando.delete(id));
   V._entrando.set(id, p);
   return p;
 }
@@ -244,6 +254,12 @@ async function _montar(V, m, bytes, meu, aviso){
   const eraVazio = V.modelos.length === 0;
   V.modelos.push(wrapper);
   V.scene.add(model.object);
+  await _estSoltarDeltas(V, model.modelId);
+  // estudo do modelo (E2): as mudanças do editor entram por cima, sem IFC
+  if(wrapper.estudo && (wrapper.estudo.ops||[]).length){
+    wrapper.estudo={ ...wrapper.estudo, ops:JSON.parse(JSON.stringify(wrapper.estudo.ops)) };
+    try{ await estAplicar(V, V.modelos.indexOf(wrapper), wrapper.estudo.ops, { msg:aviso, nome:wrapper.estudo.nome, fixar:true }); }catch(e){ console.warn('estudo:', e); }
+  }
   aplicarFaces(V, true);
   redimensionar(V);
   // Só enquadra no PRIMEIRO modelo — nos subsequentes, preserva a câmera
@@ -330,6 +346,7 @@ export async function descarregarUm(V, idBusca){
   const x = V.modelos[i];
   V.modelos.splice(i, 1);
   try{ V.scene.remove(x.model.object); }catch(_){}
+  await _estSoltarDeltas(V, x.model.modelId);   // estudo (E2): nada do estudo fica na cena
   // Espera soltar de verdade: update() com o modelo ainda saindo dá "Model not found".
   try{ await x.model.dispose(); }catch(_){}
   // Se a peça anterior de raio-X estava neste modelo, some junto.
@@ -352,6 +369,7 @@ export async function guardarUm(V, idBusca){
   const i = V.modelos.findIndex(x => (x.arquivoId||x.id||x.nome) === idBusca);
   if(i<0) return;
   const x = V.modelos[i];
+  if(_estTemDelta(V, x.model.modelId)) return descarregarUm(V, idBusca);   // edição não fixada não se guarda
   V.modelos.splice(i, 1);
   try{ V.scene.remove(x.model.object); }catch(_){}
   if(V._xrayUlt && V._xrayUlt.modelo === x) V._xrayUlt = null;
@@ -4900,4 +4918,199 @@ export async function edRealcar(V, mi, ids){
   try{ await x.model.resetHighlight(); }catch(_){}
   if(ids&&ids.length){ try{ await x.model.highlight(ids, { color:new V.THREE.Color(LARANJA), renderedFaces:1, opacity:1, transparent:false }); }catch(_){} }
   try{ await V.fragments.update(true); }catch(_){}
+}
+
+// ── ESTUDOS DO MODELO (E2, 2026-12-13 · backlog 245) ────────────────────────
+//  Estudo = mudanças gravadas pelo editor_ifc (cde_ifc_operacao_auria, por estudo_id),
+//  reaplicadas por cima do modelo aberto SEM gerar IFC. O editor e o App usam estas
+//  funções (antes moravam só no editor). Uma operação traz:
+//    dados    → mud (atributos/propriedades), ids
+//    mover    → dx,dy,dz,giro,cx,cy (metros e graus no IFC), ids
+//    apagar   → ids
+//    duplicar → dx,dy,dz, itens:[{de,k,novo}], _c.itens[i].guid
+//    prisma   → classe,nome,larg,prof,alt,x,y,z,giro, _c.guid
+//    mover_origem → dx,dy,dz,rot_graus (o "levar ao marco": vale o último)
+//  Coordenadas das operações = metros no IFC ORIGINAL (Z para cima). No Fragments (Y para
+//  cima) o ponto fica em: nativo = (x, z, −y) + coordenadas do próprio modelo
+//  (model.getCoordinates). O autoCoordinate só desloca o objeto inteiro (base − coords),
+//  então a conta vale com o modelo sozinho ou federado, em qualquer ordem de carga.
+const EST_CAT={ PROXY:'IFCBUILDINGELEMENTPROXY', FURO:'IFCBUILDINGELEMENTPROXY', COLUMN:'IFCCOLUMN', BEAM:'IFCBEAM', SLAB:'IFCSLAB', WALL:'IFCWALL' };
+function _estNum(s){
+  if(typeof s==='number') return isFinite(s)?s:null;
+  s=String(s==null?'':s).trim().replace(/\s/g,''); if(!s) return null;
+  if(s.includes(',')) s=s.replace(/\./g,'').replace(',','.');
+  else if((s.match(/\./g)||[]).length>1) s=s.replace(/\./g,'');
+  const v=parseFloat(s); return isFinite(v)?v:null;
+}
+async function _estK(x){
+  if(!x._estK){ let k=null; try{ k=await x.model.getCoordinates(); }catch(_){}
+    x._estK=(k&&k.length>=3&&[0,1,2].every(i=>isFinite(+k[i])))?[+k[0],+k[1],+k[2]]:[0,0,0]; }
+  return x._estK;
+}
+function _estNativo(V, K, c){ return new V.THREE.Vector3((+c.x||0)+K[0], (+c.z||0)+K[1], -(+c.y||0)+K[2]); }
+// T no IFC = Tr(d)·giro em torno da vertical por (cx,cy) → no Fragments: Tr(dx,dz,−dy)·Tr(c)·Ry(θ)·Tr(−c)
+function _estMat(V, K, dx,dy,dz,giro,cx,cy){
+  const T=V.THREE, c=_estNativo(V, K, { x:+cx||0, y:+cy||0, z:0 });
+  return new T.Matrix4().makeTranslation(+dx||0, +dz||0, -(+dy||0))
+    .multiply(new T.Matrix4().makeTranslation(c.x,0,c.z))
+    .multiply(new T.Matrix4().makeRotationY((+giro||0)*Math.PI/180))
+    .multiply(new T.Matrix4().makeTranslation(-c.x,0,-c.z));
+}
+function _estMatDeGT(V, gt){ const T=V.THREE, x=new T.Vector3(...gt.xDirection), y=new T.Vector3(...gt.yDirection), z=new T.Vector3().crossVectors(x,y);
+  return new T.Matrix4().makeBasis(x,y,z).setPosition(...gt.position); }
+function _estGtDeMat(M){ const e=M.elements; return { position:[e[12],e[13],e[14]], xDirection:[e[0],e[1],e[2]], yDirection:[e[4],e[5],e[6]] }; }
+const _estCrus=(d)=>{ const o={}; for(const [k,v] of Object.entries(d||{})){ if(k[0]==='_'||Array.isArray(v)||!v||typeof v!=='object'||!('value' in v)) continue; o[k]={ value:v.value, type:v.type }; } return o; };
+// Aplica pedidos no Editor do Fragments; devolve a faixa do histórico (ini/fim) que eles ocupam.
+export async function estEditar(V, mi, reqs){
+  const x=V.modelos[mi], m=x.model, ed=V.fragments.editor;
+  const ini=(await ed.getModelRequests(m.modelId)).requests.length;
+  await ed.edit(m.modelId, reqs, { removeRedo:true });
+  const fim=(await ed.getModelRequests(m.modelId)).requests.length;
+  let mx=0; for(const r of reqs) if(typeof r.localId==='number' && r.localId>mx) mx=r.localId;
+  x._edNext=Math.max(x._edNext||0, mx+1);
+  try{ await V.fragments.update(true); }catch(_){}
+  return { ini, fim };
+}
+// Uma operação de geometria/dados. mapa: id antigo → id novo das peças criadas (a numeração
+// da prévia pode mudar entre aberturas; as operações seguintes são traduzidas por ele).
+export async function estOp(V, mi, op, mapa){
+  const x=V.modelos[mi], m=x.model, ed=V.fragments.editor, mid=m.modelId, T=V.THREE, R=V.FRAGS.EditRequestType;
+  if(op.op==='dados'){ const S=await edLerSelecao(V, mi, op.ids||[]); return edAplicar(V, S, op.mud); }
+  const K=await _estK(x), reqs=[];
+  if(op.op==='mover'){
+    const Tn=_estMat(V, K, op.dx,op.dy,op.dz,op.giro,op.cx,op.cy);
+    for(const el of await ed.getElements(mid, op.ids))
+      for(const [gid,gt] of Object.entries(el.core.globalTransforms)){ const M=_estMatDeGT(V,gt).premultiply(Tn); reqs.push({ type:R.UPDATE_GLOBAL_TRANSFORM, localId:+gid, data:{ ...gt, ..._estGtDeMat(M) } }); }
+  } else if(op.op==='apagar'){
+    for(const el of await ed.getElements(mid, op.ids)){
+      Object.keys(el.core.samples).forEach(s=>reqs.push({ type:R.DELETE_SAMPLE, localId:+s }));
+      Object.keys(el.core.globalTransforms).forEach(g=>reqs.push({ type:R.DELETE_GLOBAL_TRANSFORM, localId:+g }));
+      reqs.push({ type:R.DELETE_ITEM, localId:el.localId });
+    }
+  } else if(op.op==='duplicar'){
+    const fontes=[...new Set(op.itens.map(i=>i.de))];
+    const els=new Map((await ed.getElements(mid, fontes)).map(e=>[e.localId,e]));
+    const dados=new Map((await m.getItemsData(fontes,{ attributesDefault:true, relationsDefault:{ attributes:false, relations:false } })).map(d=>[d._localId.value,d]));
+    const rel=await m.getRelations(fontes);
+    const nid=await _edProxId(x), gu=new Map(((op._c&&op._c.itens)||[]).map((c,i)=>[i,c.guid]));
+    op.itens.forEach((it,i)=>{
+      const el=els.get(it.de), d=dados.get(it.de); if(!el||!d) return;
+      const Tn=_estMat(V, K, it.k*op.dx, it.k*op.dy, it.k*op.dz, 0, 0, 0);
+      const id=nid(); const crus=_estCrus(d); const nm=crus.Name&&crus.Name.value;
+      crus.Name={ value:(nm?nm+' ':'')+'(cópia)', type:'IFCLABEL' };
+      reqs.push({ type:R.CREATE_ITEM, localId:id, data:{ category:d._category&&d._category.value, guid:gu.get(i), data:crus } });
+      for(const [gid,gt] of Object.entries(el.core.globalTransforms)){
+        const g=nid(); reqs.push({ type:R.CREATE_GLOBAL_TRANSFORM, localId:g, data:{ itemId:id, ..._estGtDeMat(_estMatDeGT(V,gt).premultiply(Tn)) } });
+        for(const s of Object.values(el.core.samples)) if(+s.item===+gid) reqs.push({ type:R.CREATE_SAMPLE, localId:nid(), data:{ item:g, material:s.material, representation:s.representation, localTransform:s.localTransform } });
+      }
+      const r=rel.get(it.de), rd=(r&&r.data)||{}, dd={};
+      ['IsDefinedBy','ContainedInStructure','HasAssociations','IsTypedBy'].forEach(k=>{ if(Array.isArray(rd[k])&&rd[k].length) dd[k]=[...rd[k]]; });
+      if(Object.keys(dd).length) reqs.push({ type:R.CREATE_RELATION, localId:id, data:{ data:dd } });
+      if(mapa && it.novo!=null && it.novo!==id) mapa.set(it.novo, id);
+      it.novo=id;
+    });
+  } else if(op.op==='prisma'){
+    const H=ed._elementsHelper, w=_estNum(op.larg), d=_estNum(op.prof), h=_estNum(op.alt);
+    const geo=new T.BoxGeometry(w,h,d); geo.translate(w/2,h/2,-d/2);   // canto da base na origem; IFC +Y = −z do three
+    const t1=H.createShell(mid, geo), t2=H.createMaterial(mid, new T.MeshLambertMaterial({ color:0xF28C28 })), t3=H.createLocalTransform(mid, new T.Matrix4());
+    // ids explícitos também para forma/material/posição local: o worker numera os tempIds a partir do maior id
+    // do modelo-BASE e colide com peças já criadas no delta ("Local id already exists")
+    const nid=await _edProxId(x), tmp=new Map();
+    for(const r of (H.getRequests(mid)||[])){ const li=nid(); tmp.set(String(r.tempId), li); delete r.tempId; r.localId=li; reqs.push(r); }
+    const rep=tmp.get(String(t1)), mat=tmp.get(String(t2)), lt=tmp.get(String(t3));
+    if(rep==null||mat==null||lt==null) throw new Error('forma do prisma não criada');
+    const p=_estNativo(V, K, { x:op.x, y:op.y, z:op.z });
+    const M=new T.Matrix4().makeTranslation(p.x,p.y,p.z).multiply(new T.Matrix4().makeRotationY((+op.giro||0)*Math.PI/180));
+    const id=nid(), g=nid();
+    reqs.push({ type:R.CREATE_ITEM, localId:id, data:{ category:EST_CAT[op.classe]||'IFCBUILDINGELEMENTPROXY', guid:op._c&&op._c.guid, data:{ Name:{ value:op.nome, type:'IFCLABEL' } } } });
+    reqs.push({ type:R.CREATE_GLOBAL_TRANSFORM, localId:g, data:{ itemId:id, ..._estGtDeMat(M) } });
+    reqs.push({ type:R.CREATE_SAMPLE, localId:nid(), data:{ item:g, material:mat, representation:rep, localTransform:lt } });
+    if(mapa && op.novo!=null && op.novo!==id) mapa.set(op.novo, id);
+    op.novo=id;
+  } else throw new Error('operação desconhecida: '+op.op);
+  if(!reqs.length) throw new Error('nada para aplicar');
+  return estEditar(V, mi, reqs);
+}
+// "Levar ao marco" (mover_origem) em matriz de MUNDO: mesma conta do corretor F6,
+// p' = R(giro em torno do 0,0,0 do IFC)·p + (dx,dy,dz). O 0,0,0 do IFC de qualquer modelo
+// fica em baseCoordinates no mundo (o autoCoordinate alinha todos por ele).
+export function estMatMarco(V, o){
+  const T=V.THREE, m=new T.Matrix4(); if(!o) return m;
+  const [bx,by,bz]=origemProjeto(V);
+  return m.makeTranslation(bx+(+o.dx||0), by+(+o.dz||0), bz-(+o.dy||0))
+    .multiply(new T.Matrix4().makeRotationY((+o.rot_graus||0)*Math.PI/180))
+    .multiply(new T.Matrix4().makeTranslation(-bx,-by,-bz));
+}
+// Põe (o) ou tira (null) a prévia do marco no objeto do modelo. _estM0 = matriz de quando
+// o modelo entrou (já com o deslocamento da federação).
+export function estMarco(V, mi, o){
+  const x=V.modelos[mi], obj=x&&x.model&&x.model.object; if(!obj) return;
+  if(!x._estM0){ obj.updateMatrix(); x._estM0=obj.matrix.clone(); }
+  obj.matrixAutoUpdate=false;
+  obj.matrix.copy(estMatMarco(V, o).multiply(x._estM0));
+  obj.matrixWorldNeedsUpdate=true; obj.updateMatrixWorld(true);
+  if(!o){ obj.matrix.decompose(obj.position, obj.quaternion, obj.scale); obj.matrixAutoUpdate=true; }
+  try{ V.fragments.update(true); }catch(_){}
+}
+// Fixa as mudanças num modelo INTEIRO (App). No Editor do Fragments as peças editadas
+// moram num modelo-delta à parte e as consultas do modelo (getBoxes, getItemsIdsWithGeometry,
+// getItemsData…) devolvem o modelo do projetista: clash, filtro, pavimentos e comparador não
+// veriam o estudo. editor.save() grava tudo num modelo novo com o mesmo id (0,6 s no EST do
+// Demo) — mas deixa o delta antigo na cena (peças em dobro): solto aqui. Perde o desfazer,
+// por isso o editor_ifc NÃO fixa (lá o histórico é vivo).
+// Solta os "delta models" (edições ainda não fixadas) de um modelo. Limpa também a lista
+// interna do editor: sem isso, o próximo edit() no mesmo modelId tenta descartar de novo um
+// delta já descartado, quebra no meio e deixa o delta novo órfão na cena (estudo "falho" e,
+// depois de descarregar, peças do estudo aparecendo no modelo do projetista).
+async function _estSoltarDeltas(V, mid){
+  if(!mid || !V.fragments) return;
+  try{ const H=V.fragments.editor && V.fragments.editor._editHelper; if(H && H._deltaModels) H._deltaModels[mid]=[]; }catch(_){}
+  for(const [k,d] of [...V.fragments.models.list.entries()]){
+    if(!d.isDeltaModel || d.parentModelId!==mid) continue;
+    try{ if(d.object && d.object.parent) d.object.parent.remove(d.object); }catch(_){}
+    try{ await d.dispose(); }catch(_){}
+    try{ V.fragments.models.list.delete(k); }catch(_){}
+  }
+}
+function _estTemDelta(V, mid){
+  for(const d of V.fragments.models.list.values()) if(d.isDeltaModel && d.parentModelId===mid) return true;
+  return false;
+}
+export async function estFixar(V, mi){
+  const x=V.modelos[mi], mid=x.model.modelId, ed=V.fragments.editor;
+  if(!(await ed.getModelRequests(mid)).requests.length) return false;
+  await ed.save(mid);
+  const novo=V.fragments.models.list.get(mid); if(!novo) throw new Error('o modelo sumiu ao fixar o estudo');
+  await _estSoltarDeltas(V, mid);
+  x.model=novo; _ligarCor(V, x); x._corIdsP=null; x._estM0=null; x._estK=null;
+  if(!novo.object.parent) V.scene.add(novo.object);
+  try{ await V.fragments.update(true); }catch(_){}
+  return true;
+}
+// Reaplica as mudanças de um estudo, em ordem. A que falhar continua na lista (marcada
+// _falhou): o servidor aplica pelo GlobalId e não depende da prévia. Devolve { ok, falhas }.
+export async function estAplicar(V, mi, ops, o={}){
+  const x=V.modelos[mi]; if(!x) return { ok:0, falhas:0 };
+  const aviso=o.msg||(()=>{});
+  let marco=null; for(const op of ops) if(op.op==='mover_origem') marco=op;
+  const lista=ops.filter(op=>op.op!=='mover_origem'); let ok=0, falhas=0;
+  const mapa=new Map(), tr=(ids)=>(ids||[]).map(i=>mapa.has(i)?mapa.get(i):i);
+  for(const op of lista){
+    aviso(`Aplicando o estudo${o.nome?' “'+o.nome+'”':''}… ${ok+falhas+1}/${lista.length}`);
+    try{
+      if(op.ids) op.ids=tr(op.ids);
+      if(op.itens) op.itens.forEach(it=>{ it.de=tr([it.de])[0]; });
+      const r=await estOp(V, mi, op, mapa);
+      if(!r) throw new Error('vazia'); op.ini=r.ini; op.fim=r.fim; op._falhou=false; ok++;
+    } catch(e){ op._falhou=true; falhas++; console.warn('[estudo]', op.op, e); }
+  }
+  if(o.fixar && ok){ aviso('Montando o estudo…'); await estFixar(V, mi); }
+  if(marco) estMarco(V, mi, marco);   // depois de fixar: o objeto do modelo é outro
+  x._est={ ok, falhas, marco:!!marco, fixo:!!(o.fixar&&ok) };
+  // geometria mudou: caixas/pavimentos/raio-X calculados antes não valem mais
+  V._xrayReady=false; V._xrayCache=null;
+  V.niveis=null; V._faixas=null; V.porNivel=null; V._storeys=null; V._boxCache=null; V._triCache=null; V._clashPt=null;
+  x._corIdsP=null;
+  try{ await V.fragments.update(true); }catch(_){}
+  return { ok, falhas };
 }

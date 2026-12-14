@@ -281,7 +281,7 @@ const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsI
 const sb = window.supabase.createClient(SUPA_URL, SUPA_KEY);
 </script>
 <script type="module">
-const B3 = await import('./bim3d.js?v=2026-12-08b');
+const B3 = await import('./bim3d.js?v=2026-12-13e2');
 const $ = (id)=>document.getElementById(id);
 const esc = (s)=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -347,13 +347,7 @@ function deEN(t){     // E/N/Z → local do IFC
 // anteriores ficam no histórico como substituídos (no banco só se desfaz a última).
 function opMover(){ for(let i=ED.ops.length-1;i>=0;i--) if(ED.ops[i].op==='mover_origem') return ED.ops[i]; return null; }
 function mesmoMover(a,b){ return !!a && !!b && ['dx','dy','dz','rot_graus'].every(k=>(+a[k]||0)===(+b[k]||0)); }
-function prevMat(){
-  const T=THREE(), m=new T.Matrix4(), o=opMover(); if(!o) return m;
-  const [bx,by,bz]=base();
-  return m.makeTranslation(bx+(o.dx||0), by+(o.dz||0), bz-(o.dy||0))
-    .multiply(new T.Matrix4().makeRotationY((o.rot_graus||0)*Math.PI/180))
-    .multiply(new T.Matrix4().makeTranslation(-bx,-by,-bz));
-}
+function prevMat(){ return B3.estMatMarco(ED.V, opMover()); }
 function prevInv(){ return prevMat().invert(); }
 function aplicarPrevia(){
   const obj=ED.mod && ED.mod.model && ED.mod.model.object; if(!obj) return;
@@ -754,6 +748,7 @@ window.painelCmp = function(){
     <div class="sc">
       <div class="lb">Comparar ${esc(ED.rev?ED.rev.revisao:'')} com <span>só leitura</span></div>
       ${sRev}
+      ${ED.est&&ED.ops.length?`<div class="nota">A comparação aqui usa o <b style="color:var(--txt)">modelo do projetista</b>, sem as mudanças do estudo. Para ver <b style="color:var(--txt)">o estudo × o modelo do projetista</b>, abra no App, onde o estudo entra como modelo inteiro. <button class="bt" style="margin-top:6px" onclick="estVerNoApp()">Ver no App ↗</button></div>`:''}
       <div class="lb" style="margin-top:10px">O que comparar</div>
       <div class="pills"><button class="pill on" title="Sempre: peças novas, removidas e com geometria mudada">Geometria</button><button class="pill ${CMP.props?'on':''}" onclick="CMP_set('props',${!CMP.props})" title="Lê as propriedades (Psets) das duas revisões — mais lento em modelo grande">Propriedades</button>
         <span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px">tolerância <input class="num" type="number" min="0" max="50" step="0.5" value="${CMP.tol}" onchange="CMP_set('tol',Math.max(0,+this.value||0))"> cm</span></div>
@@ -1204,7 +1199,6 @@ function ocupado(on){ ED._ocupado=!!on; seloOps(); document.body.style.cursor=on
 const GEO={ modo:null, forma:'delta', dx:'0', dy:'0', dz:'0', giro:'0', copias:'1', pA:null, pB:null,
   pr:{ classe:'PROXY', nome:'', larg:'1,00', prof:'1,00', alt:'2,88', pos:null, e:'', n:'', z:'', giro:'0', pav:'' } };
 const PR_CLASSES=[['PROXY','Genérica (Proxy)'],['FURO','Furo / reserva'],['COLUMN','Pilar'],['BEAM','Viga'],['SLAB','Laje'],['WALL','Parede']];
-const PR_CAT={ PROXY:'IFCBUILDINGELEMENTPROXY', FURO:'IFCBUILDINGELEMENTPROXY', COLUMN:'IFCCOLUMN', BEAM:'IFCBEAM', SLAB:'IFCSLAB', WALL:'IFCWALL' };
 function novoGuid(){
   const C='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
   const b=crypto.getRandomValues(new Uint8Array(16)); b[6]=(b[6]&0x0f)|0x40; b[8]=(b[8]&0x3f)|0x80;
@@ -1212,23 +1206,6 @@ function novoGuid(){
   let s=''; for(let i=0;i<22;i++){ s=C[Number(n&63n)]+s; n>>=6n; } return s;
 }
 function geoCtx(){ const V=ED.V, x=V.modelos[0], m=x.model; return { V, x, m, ed:V.fragments.editor, mid:m.modelId, T:V.THREE, R:V.FRAGS.EditRequestType }; }
-// ids explícitos: o mesmo contador do bim3d.edAplicar (modelo._edNext) — itens, posições e amostras dividem a numeração
-async function proxId(){ const { x }=geoCtx(); let mx=0; try{ mx=await x.model.getMaxLocalId(); }catch(_){} x._edNext=Math.max(x._edNext||0,(mx||0)+1); return ()=>x._edNext++; }
-function ifcParaNativo(c){   // coordenada ORIGINAL do IFC → espaço das peças no Fragments (sem a prévia do marco)
-  const obj=ED.mod.model.object, M0=(ED.M0||obj.matrix).clone().invert();
-  return ifcParaMundo(c,false).applyMatrix4(M0);
-}
-// T no IFC = Tr(d)·giro em torno da vertical por (cx,cy)  →  no Fragments (Y para cima): Tr(dx,dz,−dy)·Tr(c)·Ry(θ)·Tr(−c)
-function matNativo(dx,dy,dz,giro,cx,cy){
-  const { T }=geoCtx(), c=ifcParaNativo({ x:+cx||0, y:+cy||0, z:0 });
-  return new T.Matrix4().makeTranslation(+dx||0, +dz||0, -(+dy||0))
-    .multiply(new T.Matrix4().makeTranslation(c.x,0,c.z))
-    .multiply(new T.Matrix4().makeRotationY((+giro||0)*Math.PI/180))
-    .multiply(new T.Matrix4().makeTranslation(-c.x,0,-c.z));
-}
-function matDeGT(gt){ const { T }=geoCtx(); const x=new T.Vector3(...gt.xDirection), y=new T.Vector3(...gt.yDirection), z=new T.Vector3().crossVectors(x,y);
-  return new T.Matrix4().makeBasis(x,y,z).setPosition(...gt.position); }
-function gtDeMat(M){ const e=M.elements; return { position:[e[12],e[13],e[14]], xDirection:[e[0],e[1],e[2]], yDirection:[e[4],e[5],e[6]] }; }
 // Ir para a mudança idx do histórico do Fragments. selectRequest só reordena a lista: sem refazer
 // o modelo-delta a geometria fica como estava (na F2 não aparecia, eram só dados). edit([]) refaz.
 async function edIr(idx){
@@ -1237,74 +1214,9 @@ async function edIr(idx){
   await ed.edit(mid, [], { removeRedo:false });
   try{ await V.fragments.update(true); }catch(_){}
 }
-async function geoEditar(reqs){
-  const { ed, mid, x, V }=geoCtx();
-  const ini=(await ed.getModelRequests(mid)).requests.length;
-  await ed.edit(mid, reqs, { removeRedo:true });
-  const fim=(await ed.getModelRequests(mid)).requests.length;
-  let mx=0; for(const r of reqs) if(typeof r.localId==='number' && r.localId>mx) mx=r.localId;
-  x._edNext=Math.max(x._edNext||0, mx+1);
-  try{ await V.fragments.update(true); }catch(_){}
-  return { ini, fim };
-}
-const crusDe=(d)=>{ const o={}; for(const [k,v] of Object.entries(d||{})){ if(k[0]==='_'||Array.isArray(v)||!v||typeof v!=='object'||!('value' in v)) continue; o[k]={ value:v.value, type:v.type }; } return o; };
-// Prévia de uma operação de geometria (ao aplicar e ao reabrir). mapa: id antigo → id novo das peças criadas.
-async function geoPrevia(op, mapa){
-  const { m, ed, mid, T, R }=geoCtx(), reqs=[];
-  if(op.op==='mover'){
-    const Tn=matNativo(op.dx,op.dy,op.dz,op.giro,op.cx,op.cy);
-    for(const el of await ed.getElements(mid, op.ids))
-      for(const [gid,gt] of Object.entries(el.core.globalTransforms)){ const M=matDeGT(gt).premultiply(Tn); reqs.push({ type:R.UPDATE_GLOBAL_TRANSFORM, localId:+gid, data:{ ...gt, ...gtDeMat(M) } }); }
-  } else if(op.op==='apagar'){
-    for(const el of await ed.getElements(mid, op.ids)){
-      Object.keys(el.core.samples).forEach(s=>reqs.push({ type:R.DELETE_SAMPLE, localId:+s }));
-      Object.keys(el.core.globalTransforms).forEach(g=>reqs.push({ type:R.DELETE_GLOBAL_TRANSFORM, localId:+g }));
-      reqs.push({ type:R.DELETE_ITEM, localId:el.localId });
-    }
-  } else if(op.op==='duplicar'){
-    const fontes=[...new Set(op.itens.map(i=>i.de))];
-    const els=new Map((await ed.getElements(mid, fontes)).map(e=>[e.localId,e]));
-    const dados=new Map((await m.getItemsData(fontes,{ attributesDefault:true, relationsDefault:{ attributes:false, relations:false } })).map(d=>[d._localId.value,d]));
-    const rel=await m.getRelations(fontes);
-    const nid=await proxId(), gu=new Map(((op._c&&op._c.itens)||[]).map((c,i)=>[i,c.guid]));
-    op.itens.forEach((it,i)=>{
-      const el=els.get(it.de), d=dados.get(it.de); if(!el||!d) return;
-      const Tn=matNativo(it.k*op.dx, it.k*op.dy, it.k*op.dz, 0, 0, 0);
-      const id=nid(); const crus=crusDe(d); const nm=crus.Name&&crus.Name.value;
-      crus.Name={ value:(nm?nm+' ':'')+'(cópia)', type:'IFCLABEL' };
-      reqs.push({ type:R.CREATE_ITEM, localId:id, data:{ category:d._category&&d._category.value, guid:gu.get(i), data:crus } });
-      for(const [gid,gt] of Object.entries(el.core.globalTransforms)){
-        const g=nid(); reqs.push({ type:R.CREATE_GLOBAL_TRANSFORM, localId:g, data:{ itemId:id, ...gtDeMat(matDeGT(gt).premultiply(Tn)) } });
-        for(const s of Object.values(el.core.samples)) if(+s.item===+gid) reqs.push({ type:R.CREATE_SAMPLE, localId:nid(), data:{ item:g, material:s.material, representation:s.representation, localTransform:s.localTransform } });
-      }
-      const r=rel.get(it.de), rd=(r&&r.data)||{}, dd={};
-      ['IsDefinedBy','ContainedInStructure','HasAssociations','IsTypedBy'].forEach(k=>{ if(Array.isArray(rd[k])&&rd[k].length) dd[k]=[...rd[k]]; });
-      if(Object.keys(dd).length) reqs.push({ type:R.CREATE_RELATION, localId:id, data:{ data:dd } });
-      if(mapa && it.novo!=null && it.novo!==id) mapa.set(it.novo, id);
-      it.novo=id;
-    });
-  } else if(op.op==='prisma'){
-    const H=ed._elementsHelper, w=num(op.larg), d=num(op.prof), h=num(op.alt);
-    const geo=new T.BoxGeometry(w,h,d); geo.translate(w/2,h/2,-d/2);   // canto da base na origem; IFC +Y = −z do three
-    const t1=H.createShell(mid, geo), t2=H.createMaterial(mid, new T.MeshLambertMaterial({ color:0xF28C28 })), t3=H.createLocalTransform(mid, new T.Matrix4());
-    // ids explícitos também para forma/material/posição local: o worker numera os tempIds a partir do maior id
-    // do modelo-BASE e colide com peças já criadas no delta ("Local id already exists")
-    const nid=await proxId(), tmp=new Map();
-    for(const r of (H.getRequests(mid)||[])){ const li=nid(); tmp.set(String(r.tempId), li); delete r.tempId; r.localId=li; reqs.push(r); }
-    const rep=tmp.get(String(t1)), mat=tmp.get(String(t2)), lt=tmp.get(String(t3));
-    if(rep==null||mat==null||lt==null) throw new Error('forma do prisma não criada');
-    const p=ifcParaNativo({ x:op.x, y:op.y, z:op.z });
-    const M=new T.Matrix4().makeTranslation(p.x,p.y,p.z).multiply(new T.Matrix4().makeRotationY((+op.giro||0)*Math.PI/180));
-    const id=nid(), g=nid();
-    reqs.push({ type:R.CREATE_ITEM, localId:id, data:{ category:PR_CAT[op.classe]||'IFCBUILDINGELEMENTPROXY', guid:op._c&&op._c.guid, data:{ Name:{ value:op.nome, type:'IFCLABEL' } } } });
-    reqs.push({ type:R.CREATE_GLOBAL_TRANSFORM, localId:g, data:{ itemId:id, ...gtDeMat(M) } });
-    reqs.push({ type:R.CREATE_SAMPLE, localId:nid(), data:{ item:g, material:mat, representation:rep, localTransform:lt } });
-    if(mapa && op.novo!=null && op.novo!==id) mapa.set(op.novo, id);
-    op.novo=id;
-  }
-  if(!reqs.length) throw new Error('nada para aplicar');
-  return geoEditar(reqs);
-}
+// Prévia de uma operação (ao aplicar e ao reabrir). A conta mora no bim3d.js (estOp), a mesma
+// que o App usa para mostrar o estudo federado (E2). mapa: id antigo → id novo das peças criadas.
+function geoPrevia(op, mapa){ return B3.estOp(ED.V, 0, op, mapa); }
 // pavimento pela cota (nomes e cotas do próprio IFC, lidos na conferência: ifc_meta.storeys)
 function pavs(){ return (((ED.arq.ifc_meta||{}).storeys)||[]).filter(s=>s&&s.nome).slice().sort((a,b)=>(+a.z_global||0)-(+b.z_global||0)); }
 function pavPorCota(z){ const L=pavs(); if(!L.length) return ''; let r=L[0]; for(const s of L) if((+s.z_global||0)<=z+0.05) r=s; return r.nome; }
@@ -1568,9 +1480,7 @@ async function reaplicarDados(){
     try{
       if(op.ids) op.ids=tr(op.ids);
       if(op.itens) op.itens.forEach(it=>{ it.de=tr([it.de])[0]; });
-      let r;
-      if(op.op==='dados'){ const S=await B3.edLerSelecao(ED.V, 0, op.ids||[]); r=await B3.edAplicar(ED.V, S, op.mud); }
-      else r=await geoPrevia(op, mapa);
+      const r=await geoPrevia(op, mapa);
       if(!r) throw new Error('vazia'); op.ini=r.ini; op.fim=r.fim; ok++;
     }
     catch(e){ op._falhou=true; falhas++; console.warn('[reaplicar]', op.op, e); }
@@ -1785,12 +1695,13 @@ function painelEst(){
       <div class="acoes">
         ${dono?`<button class="bt" onclick="estCompartilhar(${!E.compartilhado})">${E.compartilhado?'Parar de compartilhar':'Compartilhar com o projetista'}</button>`:''}
         ${E.compartilhado?'<button class="bt" onclick="estCopiarLink()" title="Link do estudo no Auria (pede login)">Copiar link</button>':''}
+        <button class="bt" onclick="estVerNoApp()" title="Abre o App em aba nova com este modelo já no estudo, para federar com as outras disciplinas">Ver no App ↗</button>
         ${dono?`<button class="bt" onclick="estRenomear()">Renomear</button><button class="bt" onclick="estArquivar(${E.status==='ativo'})">${E.status==='ativo'?'Arquivar':'Reativar'}</button>`:''}
         <button class="bt p" onclick="gerarAbrir()" ${!ED.ops.length||trava||ED._ocupado?'disabled':''} title="${trava?esc(txtCongelado()):(!ED.ops.length?'Nenhuma mudança para gerar':'')}">⬇ Gerar IFC…</button>
       </div>
       <div class="aviso"><b>Gerar IFC só quando o arquivo precisa sair do sistema</b> (projetista, Revit, revisão oficial). Para ver, apresentar e comparar, o estudo basta.</div></div>`;
   }
-  if(ED.leitura) h+=`<div class="sc"><div class="nota" style="margin-top:0">Estudo da coordenação, compartilhado com você para ver. <b>Não é revisão</b>: nada muda no seu arquivo nem no CDE.</div></div>`;
+  if(ED.leitura) h+=`<div class="sc"><div class="nota" style="margin-top:0">Estudo da coordenação, compartilhado com você para ver. <b>Não é revisão</b>: nada muda no seu arquivo nem no CDE.</div>${E?'<div class="acoes"><button class="bt" onclick="estVerNoApp()" title="Abre o App em aba nova com este modelo já no estudo">Ver no App ↗</button></div>':''}</div>`;
   if(E) h+=`<div class="sc" style="border-bottom:none">${histHtml()}</div>`;
   $('pnEst').innerHTML=h;
 }
@@ -1824,6 +1735,9 @@ window.estCompartilhar = function(on){
 };
 window.estCopiarLink = function(){ if(!ED.est) return;
   navigator.clipboard.writeText(new URL(urlEstudo(ED.est.id), location.href).href).then(()=>dica('Link do estudo copiado (o projetista entra com o login dele).', 5000), ()=>dica('Não copiou.')); };
+// E2: o App abre este modelo já no estudo (federa com as outras disciplinas, clash, filtro)
+window.estVerNoApp = function(){ if(!ED.est) return;
+  window.open('app.html?emp='+encodeURIComponent((ED.emp&&ED.emp.id)||ED.doc.empreendimento_id)+'&cde_bim='+encodeURIComponent(ED.arq.id)+'&estudo='+encodeURIComponent(ED.est.id), '_blank'); };
 window.estRenomear = function(){ if(!ED.est) return;
   const n=prompt('Novo nome do estudo:', ED.est.nome); if(n && n.trim() && n.trim()!==ED.est.nome) estAlterar({ p_nome:n.trim() }, 'Estudo renomeado.'); };
 window.estArquivar = function(arquivar){ if(!ED.est) return;

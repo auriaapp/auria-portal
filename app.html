@@ -229,6 +229,10 @@
   #f3dAndarBar button:disabled{opacity:.35;cursor:default}
   #f3dAndarBar .nv{font-size:12px;min-width:122px;text-align:center}
   #f3dAndarBar .nv .dica{display:block;font-size:10px;color:#94a3b8}
+  #f3dMarcaEst{position:absolute;top:54px;left:50%;transform:translateX(-50%);z-index:5;display:none;pointer-events:none;border:1px solid rgba(242,140,40,.55);background:rgba(15,17,23,.88);color:#F28C28;border-radius:8px;padding:4px 12px;font-size:11.5px;font-weight:700;letter-spacing:.04em;text-align:center;white-space:nowrap;max-width:60%}
+  #f3dMarcaEst>div{overflow:hidden;text-overflow:ellipsis} #f3dMarcaEst>div+div{margin-top:4px;padding-top:4px;border-top:1px solid rgba(242,140,40,.25)}
+  #f3dMarcaEst small{display:block;color:#8CA0C4;font-weight:500;letter-spacing:0;font-size:10.5px}
+  #f3dVoltar[style*="display: block"]~#f3dMarcaEst{top:96px}
   #f3dDica{position:absolute;left:74px;bottom:12px;z-index:4;display:none;font-size:11px;color:#cbd5e1;
     background:rgba(15,23,42,.65);padding:5px 9px;border-radius:6px;pointer-events:none;max-width:70%}
   /* Marca d'água da logo no canto inferior esquerdo do canvas 3D (igual ao CDE). */
@@ -702,6 +706,8 @@ html[data-tema=claro] .rvNav .cod{color:#1E3A8A}
 .rvIt .tx{flex:1;min-width:0;display:flex;flex-direction:column}
 .rvIt .cod{font-family:Consolas,monospace;font-size:11px;color:#9DB8FF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rvIt .tt{color:var(--mut);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rvIt .rvEstL{color:var(--rvLar);font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rvEstN{font-family:Consolas,monospace;font-size:10px;color:var(--mut);border:1px solid var(--line);border-radius:5px;padding:0 5px;white-space:nowrap;flex:none}
 .rvDt{font-size:9.5px;font-weight:800;padding:1px 5px;border-radius:5px;flex:none}
 .rvD2{background:#1E3A8A;color:#DBE7FF}.rvD3{background:#22D3EE;color:#0B2533}
 .rvActs{display:flex;gap:3px;opacity:0}
@@ -2099,6 +2105,7 @@ body.app-pj.pj-cria #btnNota,body:not(.app-pj):not(.app-ro) #btnNota{display:inl
           </div>
           <img id="f3dLogo" src="logo_symbol.png" alt="Auria" draggable="false">
           <div id="f3dDica"></div>
+          <div id="f3dMarcaEst"></div>
           <div id="rvPanel">
             <div class="hd"><b>☑ Revisão do modelo</b><span style="flex:1"></span><span class="rvMini" id="rvCtx"></span><button class="xb" onclick="rvToggle(false)" title="Fechar">✕</button></div>
             <div class="bd">
@@ -2528,7 +2535,7 @@ async function boot(){
     try{ mobPrancha(); }catch(_){}   // a janela é estreita e cairia na tela de menu do celular
     f3dModo(true).catch(e=>console.warn('3D ao lado:',e));
   }else if(_cdeBim && EMP){
-    f3dModo(true, _cdeBim.split(',').map(s=>s.trim()).filter(Boolean))
+    f3dEstDoLink(_cdeBim.split(',')[0].trim(), _qs.get('estudo')).then(()=>f3dModo(true, _cdeBim.split(',').map(s=>s.trim()).filter(Boolean)))
       .then(()=>{ if(_apt) focarApontamento(_apt); })
       .catch(e=>alert('Erro ao abrir o modelo do CDE: '+(e.message||e)));
   }else if(_cdeMulti && EMP){
@@ -3141,7 +3148,8 @@ function _anColetar(){
   const modelos=((F3D && F3D.modelos)||[]).map(x=>({
     documento_id:x.documentoId||null, arquivo_id:x.arquivoId||null, revisao_id:x.revisaoId||null,
     codigo:x.nome||'', revisao:x.revisao||'', disciplina:x.disciplina||'',
-    cor:RV_MOD_COR.get(x.arquivoId)||null
+    cor:RV_MOD_COR.get(x.arquivoId)||null,
+    estudo_id:(x.estudo&&x.estudo.id)||null
   }));
   let cam=null;
   try{ if(F3D && F3D.camera && F3D.controls){ const c=F3D.camera.position, t=F3D.controls.target; cam={ p:[c.x,c.y,c.z], t:[t.x,t.y,t.z] }; } }catch(_){}
@@ -3207,7 +3215,7 @@ async function salvarAnalise(comoNova){
 // lista vigente abre pela revisão salva (f3dModo busca por arquivo, item 101).
 async function _anRestaurar3D(an){
   const mods=an.modelos||[], vista=an.vista||{};
-  RV_MOD_COR.clear();
+  RV_MOD_COR.clear(); F3D_EST={};
   if(!mods.length){ if(F3D_MODO) await f3dModo(false, null, true); return []; }
   let lista=[]; try{ lista=await f3dModelosDoCde(); }catch(_){}
   const avisos=[], preSel=[];
@@ -3222,6 +3230,7 @@ async function _anRestaurar3D(an){
     }
   });
   if(!preSel.length) return ['nenhum dos modelos 3D desta análise foi encontrado no CDE'];
+  await f3dEstRestaurar(mods, preSel, avisos);
   const split = vista.modo==='split' && LAYERS.length;
   document.body.classList.remove('split','split-3dleft');
   if(split){ SPLIT_PRIM = vista.prim==='3d' ? '3d' : '2d'; document.body.classList.add('split'); if(SPLIT_PRIM==='3d') document.body.classList.add('split-3dleft'); }
@@ -7095,7 +7104,7 @@ function bim3d(){
   // até Ctrl+F5 nem sempre pega uma versão nova. Bumpar o `?v=` a cada
   // deploy do bim3d.js força o download. O valor bate com o comentário
   // "bim3d version" no topo do arquivo — trocar os dois juntos.
-  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-12-07f').catch(e=>{ _bim3dMod=null; throw e; });
+  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-12-13e2').catch(e=>{ _bim3dMod=null; throw e; });
   return _bim3dMod;
 }
 let B3=null;   // módulo já resolvido, para as chamadas síncronas dos botões
@@ -7239,7 +7248,7 @@ async function f3dCarregar(modelos, canvas, onMsg){
     }
   });
   await B3.carregar(V, modelos.map(m=>({
-    ...m, id:m.arquivoId, url:()=>cdeSignedUrlApp(m.path, 'r2')
+    ...m, id:m.arquivoId, url:()=>cdeSignedUrlApp(m.path, 'r2'), estudo:F3D_EST[m.arquivoId]||null
   })), msg);
   return V;
 }
@@ -7405,6 +7414,7 @@ function f3dProximoId(disc){
 // próprios.
 function f3dNovoApontamento(pt, m, grupo){
   if(APP_RO && !pjPodeCriar('bim')){ roAviso(); return; }
+  if(f3dEstBloq(m)) return;
   const mdisc = m.disciplina || m.nome || 'Modelo';
   const g = f3dProximoId(mdisc);
   const fornEmails=fornEmails_(mdisc,'bim');
@@ -7637,6 +7647,98 @@ async function f3dPavSelChange(nome){
   catch(e){ console.warn('pav sel:',e); }
   finally{ f3dProcessando(false); }
 }
+// ── ESTUDOS DO MODELO NO 3D (E2, 2026-12-13 · backlog 245) ──────────────────
+//  Estudo = mudanças do editor_ifc gravadas no banco, mostradas por cima do modelo
+//  SEM gerar IFC (a reaplicação mora no bim3d.js: estAplicar). O App sempre abre o
+//  modelo do projetista; o estudo só entra quando alguém escolhe (botão direito no
+//  item → ◇ Ver estudo), abre uma análise salva com ele ou chega pelo "Ver no App"
+//  do editor. Apontamento em peça de modelo em estudo fica recusado até a E3.
+let F3D_EST={};     // arquivoId → { id, nome, status, n, ops } — estudo escolhido
+let F3D_ESTS={};    // arquivoId → [{ id, nome, compartilhado, n }] — ativos que este login vê
+async function f3dEstListar(){
+  const ids=[...new Set((RV_MODS||[]).map(m=>m.arquivoId).filter(Boolean))]; const novo={};
+  if(ids.length){
+    try{
+      const { data:es }=await sb.from('cde_ifc_estudo_auria').select('id,arquivo_id,nome,compartilhado,criado_em').in('arquivo_id', ids).eq('status','ativo').order('criado_em');
+      const eids=(es||[]).map(e=>e.id), n={};
+      if(eids.length){ const { data:ops }=await sb.from('cde_ifc_operacao_auria').select('estudo_id').in('estudo_id', eids); (ops||[]).forEach(o=>{ n[o.estudo_id]=(n[o.estudo_id]||0)+1; }); }
+      (es||[]).forEach(e=>{ (novo[e.arquivo_id]=novo[e.arquivo_id]||[]).push({ id:e.id, nome:e.nome, compartilhado:e.compartilhado, n:n[e.id]||0 }); });
+    }catch(e){ console.warn('estudos:', e); }
+  }
+  F3D_ESTS=novo; rvNavRender();
+}
+async function f3dEstCarregar(arq, estId){
+  const { data:e }=await sb.from('cde_ifc_estudo_auria').select('id,arquivo_id,nome,status').eq('id', estId).maybeSingle();
+  if(!e || e.arquivo_id!==arq) return null;
+  const { data:ls, error }=await sb.from('cde_ifc_operacao_auria').select('ordem,op,tela').eq('estudo_id', estId).order('ordem');
+  if(error) throw error;
+  const ops=(ls||[]).filter(l=>l&&l.op).map(l=>{ const o={ ...(l.tela||{}), ...(l.op.op==='mover_origem'?l.op:{}), op:l.op.op, ordem:l.ordem, _c:l.op }; delete o.ini; delete o.fim; return o; });
+  return { id:e.id, nome:e.nome, status:e.status, n:ops.length, ops };
+}
+function f3dEstAtivo(arq){ return !!(F3D_EST[arq] && F3D && (F3D.modelos||[]).some(x=>x.arquivoId===arq && x.estudo && x.estudo.id)); }
+function f3dEstChip(arq){ const n=(F3D_ESTS[arq]||[]).length; return n?`<span class="rvEstN" title="${n} estudo${n>1?'s':''} deste modelo · com o modelo aberto, botão direito → Ver estudo">◇ ${n}</span>`:''; }
+function f3dEstLinha(arq){ const e=F3D_EST[arq]; return (e && f3dEstAtivo(arq)) ? `<span class="rvEstL" title="Estudo aberto no 3D: não é revisão">◇ ${esc(e.nome)} · ${e.n} mudança${e.n===1?'':'s'}</span>` : ''; }
+function f3dEstMarca(){
+  const el=$('f3dMarcaEst'); if(!el) return;
+  const L=((F3D&&F3D.modelos)||[]).filter(x=>x.estudo&&x.estudo.id);
+  if(!L.length){ el.style.display='none'; el.innerHTML=''; }
+  else {
+    el.innerHTML=L.map(x=>`<div>◇ ESTUDO · ${esc(x.estudo.nome)}<small>${esc(x.disciplina||x.nome||'')} · não é revisão · sobre a ${esc(x.revisao||'')} do projetista${x._est&&x._est.falhas?' · '+x._est.falhas+' mudança(s) não aplicada(s)':''}</small></div>`).join('');
+    el.style.display='block';
+  }
+  try{ rvNavRender(); }catch(_){}
+}
+function f3dEstMenu(alvo, arq){
+  const L=F3D_ESTS[arq]||[], cur=(F3D_EST[arq]&&F3D_EST[arq].id)||null, m=RV_MODS.find(x=>x.arquivoId===arq)||{};
+  const ops=[{ ic:cur?'·':'✓', t:'Modelo do projetista'+(m.revisao?' · '+esc(m.revisao):''), f:()=>f3dEstTrocar(arq, null) }]
+    .concat(L.map(e=>({ ic:e.id===cur?'✓':'◇', t:esc(e.nome)+' · '+e.n+' mudança'+(e.n===1?'':'s'), f:()=>f3dEstTrocar(arq, e.id) })));
+  rvMenu({ currentTarget:alvo, target:alvo }, ops);
+}
+async function f3dEstTrocar(arq, estId){
+  if(!F3D || !B3) return;
+  const cur=(F3D_EST[arq]&&F3D_EST[arq].id)||null; if(cur===(estId||null)) return;
+  f3dProcessando(true);
+  try{
+    if(estId){ const e=await f3dEstCarregar(arq, estId); if(!e){ rvAviso('Este estudo não está mais disponível.'); return; } F3D_EST[arq]=e; }
+    else delete F3D_EST[arq];
+    if(F3D._cmp){ try{ await B3.fecharRevisaoAntiga(F3D); }catch(_){} }
+    await B3.descarregarUm(F3D, arq);   // trocar de estudo monta só este modelo de novo (câmera e os outros ficam)
+    await f3dSincronizarSelecao();
+  }catch(e){ console.warn('estudo:', e); rvAviso('Não trocou o estudo: '+(e.message||e)); }
+  finally{ f3dProcessando(false); }
+  f3dEstMarca();
+}
+// Análise salva guarda o estudo de cada modelo. Reabre na revisão vigente: se ela
+// não é mais a do estudo, ou o estudo foi arquivado, abre o modelo do projetista e avisa.
+async function f3dEstRestaurar(mods, preSel, avisos){
+  for(const m of mods){ if(!m.estudo_id) continue;
+    if(!m.arquivo_id || !preSel.includes(m.arquivo_id)){ avisos.push((m.codigo||'modelo')+': o estudo salvo era sobre a '+(m.revisao||'revisão anterior')+'; abriu o modelo do projetista na revisão vigente'); continue; }
+    let e=null; try{ e=await f3dEstCarregar(m.arquivo_id, m.estudo_id); }catch(_){}
+    if(!e || e.status!=='ativo'){ avisos.push((m.codigo||'modelo')+': o estudo salvo '+(e?'foi arquivado':'não está mais disponível')+'; abriu o modelo do projetista'); continue; }
+    F3D_EST[m.arquivo_id]=e;
+  }
+}
+// "Ver no App ↗" do editor: ?cde_bim=<arquivo>&estudo=<id>
+async function f3dEstDoLink(arq, estId){
+  if(!arq || !estId || estId==='0') return;
+  let e=null; try{ e=await f3dEstCarregar(arq, estId); }catch(err){ console.warn('estudo do link:', err); }
+  if(e) F3D_EST[arq]=e; else setTimeout(()=>rvAviso('O estudo do link não está disponível para você; abriu o modelo do projetista.'), 800);
+}
+// Apontamento em peça de modelo em estudo: recusado até a E3 (a peça pode ter mudado
+// de lugar, sido apagada ou nem existir na revisão do projetista).
+function f3dEstBloq(m){
+  if(!m || !m.estudo || !m.estudo.id) return false;
+  const d=$('f3dDica'), t='Este modelo está mostrando o estudo “'+m.estudo.nome+'”, que não é revisão. Para apontar, volte ao Modelo do projetista (botão direito no item do modelo). Peças dos outros modelos seguem normais.';
+  if(d){ d.textContent=t; d.style.display='block'; clearTimeout(f3dEstBloq._t); f3dEstBloq._t=setTimeout(()=>{ if(d.textContent===t) d.style.display='none'; }, 7000); }
+  rvAviso('Apontamento só no modelo do projetista (este está em estudo).');
+  return true;
+}
+// Comparador: com o modelo em estudo, a 1ª opção é o próprio modelo do projetista (antes × depois).
+function rvCmpLista(m){
+  const revs=m ? RV.cmpRevs[m.documentoId] : null;
+  const base=(m && m.estudo && m.estudo.id && m.path) ? [{ arq:'base:'+m.arquivoId, path:m.path, revisao:(m.revisao||'')+' do projetista', data:'', base:true }] : [];
+  return base.concat(Array.isArray(revs)?revs:[]);
+}
 function f3dRenderLista(){
   const el=$('modList'); if(!el) return;
   if(!F3D_LISTA.length){
@@ -7748,7 +7850,7 @@ async function _f3dSincronizar(){
   const desejados  = new Set(escolhidos.map(key));
   // Remove os que saíram (rápido — só solta da cena)
   for(const id of carregados){
-    if(!desejados.has(id)) await (B3.guardarUm||B3.descarregarUm)(F3D, id);   // guardado: voltar a ele não baixa de novo (item 109b)
+    if(!desejados.has(id)){ delete F3D_EST[id]; await (B3.guardarUm||B3.descarregarUm)(F3D, id); }   // saiu da vista: volta ao modelo do projetista na próxima   // guardado: voltar a ele não baixa de novo (item 109b)
   }
   // Baixa os novos (paralelo, cada um chega quando fica pronto)
   const novos = escolhidos.filter(m => !carregados.has(key(m)));
@@ -7756,7 +7858,7 @@ async function _f3dSincronizar(){
     const msg=(t)=>{ const el=$('bimMsg'); if(el){ el.textContent=t; el.style.display='flex'; } };
     const aBaixar = novos.filter(m => !(F3D._guardados && F3D._guardados.has(m.arquivoId)));   // guardados voltam na hora
     if(aBaixar.length) msg(aBaixar.length>1 ? `Carregando ${aBaixar.length} modelos…` : `Carregando ${aBaixar[0].nome}…`);
-    const specs = novos.map(m => ({ ...m, id: m.arquivoId, url: () => cdeSignedUrlApp(m.path, 'r2') }));
+    const specs = novos.map(m => ({ ...m, id: m.arquivoId, url: () => cdeSignedUrlApp(m.path, 'r2'), estudo: F3D_EST[m.arquivoId]||null }));
     // Um modelo que falha não derruba os outros, e a tela diz qual ficou de fora.
     const res = await Promise.allSettled(specs.map(s => B3.adicionarModelo(F3D, s)));
     const falhas = specs.filter((s,i)=>res[i].status==='rejected');
@@ -7766,6 +7868,7 @@ async function _f3dSincronizar(){
   }
   f3dAbrirBotaoSync();
   rvModCorSync();
+  f3dEstMarca();
   f3dPdRefreshSeAberto();   // painel de pé-direito reflete a nova federação
   try{ if(B3.reaplicarVidro) B3.reaplicarVidro(F3D); }catch(_){}   // novo modelo herda a transparência do vidro
   const ps=$('f3dPavSel'); if(ps) ps.dataset.pronto='';   // pavimento repopula sob demanda (federação mudou)
@@ -7816,6 +7919,7 @@ async function f3dAbrirSelecionados(){
   const m=$('bimMsg'); if(m) m.style.display='none';
   f3dAbrirBotaoSync();   // botão passa a mostrar "Recarregar modelo(s)"
   rvModCorSync();
+  f3dEstMarca();
   renderAnalises();      // "Salvar análise" passa a valer também só com o 3D
   // Right-click hide/unhide fica sempre disponível — sem modo pra ligar.
   // O handler é agregado ao canvas atual (o clone limpo trocado no
@@ -7851,6 +7955,7 @@ async function f3dAbrirSelecionados(){
 const DICA_NAV='Arraste para girar · roda para zoom · clique da roda para deslocar';
 function f3dDescartar(){
   if(!F3D) return;
+  setTimeout(()=>{ try{ f3dEstMarca(); }catch(_){} }, 0);
   const E=F3D; F3D=null;
   if(E._med){ try{ E._med.descartar(); }catch(_){} E._med=null; }
   if(B3){ try{ B3.descartar(E); }catch(_){} }
@@ -9855,6 +9960,7 @@ async function f3dClique(ev){
   // faziam isso; este, o de Fragments, nunca fez — e por isso não havia como
   // pôr mais de um pin no mesmo apontamento 3D. Remover já funcionava
   // (f3dPinClick), só faltava acrescentar.
+  if(((PIN_EDIT && APT_EDIT) || F3D_APONTAR) && f3dEstBloq(m)) return;
   if(PIN_EDIT && APT_EDIT){
     (APT_EDIT.pontos_json=APT_EDIT.pontos_json||[]).push(f3dPonto(hit, m));
     renderPinsList(); f3dPinsRefresh();
@@ -10453,6 +10559,7 @@ async function f3dClashApontar(ev, i){
   if(ev){ ev.stopPropagation(); }
   const p=CLASH_PARES[i]; if(!p||!F3D||!B3) return;
   const m=F3D.modelos[p.aMi]; if(!m){ return; }
+  if(f3dEstBloq(m) || f3dEstBloq(F3D.modelos[p.bMi])) return;
   const c=await B3.pontoClash(F3D, p.aMi, p.aId, p.bMi, p.bId); if(!c) return;
   try{ await B3.mostrarClash(F3D, {[p.aMi]:[p.aId]}, {[p.bMi]:[p.bId]}); }catch(_){}   // print nasce com o conflito
   f3dBotaoVoltar(true);
@@ -10591,11 +10698,11 @@ function rvCmpCard(){
   const m=mods.find(x=>x.arquivoId===RV.cmpArq);
   const revs=m ? RV.cmpRevs[m.documentoId] : null;
   if(m && m.documentoId && revs===undefined) rvCmpCarregarRevs(m);
-  const lista=Array.isArray(revs)?revs:[];
+  const lista=rvCmpLista(m);
   if(lista.length && !lista.some(r=>r.arq===RV.cmpAnt)) RV.cmpAnt=lista[0].arq;
   const ant=lista.find(r=>r.arq===RV.cmpAnt);
   const cfg=`<div class="rvLbl">Modelo (aberto)</div><select class="rvSel" style="width:100%" onchange="RV.cmpArq=this.value;RV.cmpAnt=null;rvRender()">${mods.map(x=>`<option value="${x.arquivoId}" ${x.arquivoId===RV.cmpArq?'selected':''}>${esc(x.nome||'')} · ${esc(x.revisao||'')}</option>`).join('')||'<option>Abra um modelo no 3D</option>'}</select>
-    <div class="rvLbl">Comparar com</div>${revs==='…'?'<div class="rvMini">Buscando revisões no CDE…</div>':lista.length?`<select class="rvSel" style="width:100%" onchange="RV.cmpAnt=this.value;rvRender()">${lista.map(r=>`<option value="${r.arq}" ${r.arq===RV.cmpAnt?'selected':''}>${esc(r.revisao)} · recebida ${esc(r.data)}</option>`).join('')}</select>`:'<div class="rvMini">Nenhuma revisão anterior deste documento convertida para o 3D.</div>'}
+    <div class="rvLbl">Comparar com</div>${revs==='…'?'<div class="rvMini">Buscando revisões no CDE…</div>':lista.length?`<select class="rvSel" style="width:100%" onchange="RV.cmpAnt=this.value;rvRender()">${lista.map(r=>`<option value="${r.arq}" ${r.arq===RV.cmpAnt?'selected':''}>${r.base?'◇ Modelo do projetista (sem o estudo)':esc(r.revisao)+' · recebida '+esc(r.data)}</option>`).join('')}</select>`:'<div class="rvMini">Nenhuma revisão anterior deste documento convertida para o 3D.</div>'}
     <div class="rvLbl">O que comparar</div><div class="rvPills" style="margin:0 0 4px"><button class="rvPill on" title="Sempre: peças novas, removidas e com geometria mudada">Geometria</button><button class="rvPill ${RV.cmpProps?'on':''}" onclick="RV.cmpProps=!RV.cmpProps;rvRender()" title="Lê os Psets das duas revisões (mais lento em modelo grande)">Propriedades</button></div>
     <div class="rvLbl">Tolerância</div><div class="rvPar"><input class="rvNum" type="number" min="0" max="50" step="0.5" value="${RV.cmpTol}" onchange="RV.cmpTol=Math.max(0,+this.value||0);rvRender()"> <span class="rvMini">cm · peça que se mexe menos que isso não conta</span></div>
     <div class="rvMini" style="margin-top:6px;line-height:1.5">Peças casadas pelo identificador do IFC (GlobalId); se ele mudou entre as revisões, pela posição. A revisão antiga só é aberta para leitura.</div>`;
@@ -10621,6 +10728,7 @@ async function rvCmpCarregarRevs(m){
 async function f3dRevApontar(i){
   const g=RV_CMP&&RV_CMP.grupos[i]; if(!g||!F3D||!B3) return;
   const md=F3D.modelos[RV_CMP.mi]; if(!md) return;
+  if(f3dEstBloq(md)) return;
   await B3.mostrarGrupoRev(F3D, RV_CMP.mi, g); f3dBotaoVoltar(true);
   const b=g.box||{x0:0,x1:0,y0:0,y1:0,z0:0,z1:0};
   const pt={ k3d:1, x:(b.x0+b.x1)/2, y:(b.y0+b.y1)/2, z:(b.z0+b.z1)/2, cde_arquivo_id:md.arquivoId, cde_doc:md.documentoId, cde_rev:md.revisaoId, localId:g.idsN[0], mdisc:md.disciplina||md.nome||'' };
@@ -10634,6 +10742,7 @@ async function f3dRevApontar(i){
 async function f3dPdgApontar(i){
   const m=PDG_MANCHAS[i]; if(!m||!F3D||!B3) return;
   const o=m.obst[0]; const md=o&&F3D.modelos[o.mi]; if(!md) return;
+  if(f3dEstBloq(md)) return;
   await B3.mostrarManchaPd(F3D, m); f3dBotaoVoltar(true);
   const pt={ k3d:1, x:m.pt.x, y:m.piso+m.min/2, z:m.pt.z, cde_arquivo_id:md.arquivoId, cde_doc:md.documentoId, cde_rev:md.revisaoId, localId:o.id, mdisc:md.disciplina||md.nome||'' };
   f3dNovoApontamento(pt, md);
@@ -10726,6 +10835,7 @@ async function f3dPdApontar(ev, i){
   if(ev){ ev.stopPropagation(); }
   const a=PD_ACHADOS[i]; if(!a||!F3D||!B3) return;
   const m=F3D.modelos[a.mi]; if(!m) return;
+  if(f3dEstBloq(m)) return;
   await B3.zoomPeDireito(F3D, a.mi, a.id);
   const pt={ k3d:1, x:a.x, y:(a.piso+a.botY)/2, z:a.z, cde_arquivo_id:m.arquivoId, cde_doc:m.documentoId, cde_rev:m.revisaoId, localId:a.id, mdisc:m.disciplina||m.nome||'' };
   f3dNovoApontamento(pt, m);
@@ -10964,6 +11074,7 @@ async function f3dAchadoViraApontamento(i){
     }
   }catch(_){}
   if(!pt){ alert('Não consegui localizar as peças para marcar o ponto.'); return; }
+  if(f3dEstBloq(a.modelo)) return;
   f3dNovoApontamento(pt, a.modelo);
   // Preenche o que a regra já sabe — quem revisa só confirma e define o prazo.
   APT_EDIT.titulo = a.titulo;
@@ -13267,7 +13378,7 @@ async function rvNavCarregar(){
   const pDocs=tempo(sb.from('cde_documento_auria').select('id,codigo,titulo,disciplina,campos').eq('empreendimento_id',emp).eq('arquivado',false).order('codigo'), 20000)
     .then(({data,error})=>{ if(error) throw error; docs=data||[]; })
     .catch(e=>{ erro='Não consegui ler as pranchas do CDE ('+((e&&e.message)||e)+').'; console.warn('navegador docs:',e); });
-  const pMods=tempo(f3dModelosDoCde(), 30000).then(m=>{ RV_MODS=m||[]; }).catch(e=>{ RV_MODS=[]; console.warn('navegador modelos:',e); });
+  const pMods=tempo(f3dModelosDoCde(), 30000).then(m=>{ RV_MODS=m||[]; f3dEstListar(); }).catch(e=>{ RV_MODS=[]; console.warn('navegador modelos:',e); });
   const montar=()=>{ if(emp!==RV_EMP || (docs===null && !erro && !RV_MODS.length)) return; const doc3d=new Set(RV_MODS.map(m=>m.documentoId).filter(Boolean)); (docs||[]).forEach(d=>{ RV_ETAPA[d.id]=_etapaDoDoc(d); }); RV_DOCS=(docs||[]).filter(d=>!doc3d.has(d.id)); rvNavRender(); if(erro) $('rvLista').insertAdjacentHTML('afterbegin','<div class="hint" style="color:#FF9C90">'+esc(erro)+' <a href="#" onclick="RV_EMP=null;return false">tentar de novo</a></div>'); };
   RV_MODS=[]; pDocs.then(montar); pMods.then(montar);
   await Promise.all([pDocs,pMods]);
@@ -13341,10 +13452,10 @@ function rvNavRender(){
       h+=`<div class="rvEtC ${ant?'ant':''}">`;
       cs.sort((a,b)=>a.t===b.t?a.cod.localeCompare(b.cod):(a.t==='2d'?-1:1)).forEach(x=>{
         const naDir=x.t==='bim'?(rvModOnde(x.id)==='peer'||(rvModOnde(x.id)==='main'&&rvJanDe('3')===1)):(RV_PEER_IT.some(y=>y.t==='2'&&y.id===x.id)||(rv2dAberto(x.id)&&rvJanDe('2')===1));
-        const st = !x.ab?'':'<span class="rvSt" style="background:var(--rvLarT);color:var(--rvLar)">'+(rvDuplaAgora()?(naDir?'Direita':'Esquerda'):(x.t==='bim'?'● no 3D':(rvEhBase(x.id)?(PR3D.on&&PR3D.pid&&PRANCHA&&LAYERS[0]&&LAYERS[0].prancha.cde_documento_id===x.id?'base · no 3D':'base'):'camada')))+'</span>';
+        const st = !x.ab?'':'<span class="rvSt" style="background:var(--rvLarT);color:var(--rvLar)">'+(rvDuplaAgora()?(naDir?'Direita':'Esquerda'):(x.t==='bim'?(f3dEstAtivo(x.id)?'◇ estudo':'● no 3D'):(rvEhBase(x.id)?(PR3D.on&&PR3D.pid&&PRANCHA&&LAYERS[0]&&LAYERS[0].prancha.cde_documento_id===x.id?'base · no 3D':'base'):'camada')))+'</span>';
         const dica=(x.ant?'Etapa anterior — '+rvEtapaAtual(x.t,x.disc,T)+' é a atual. ':'')+(x.ab?(x.t==='bim'?'Clique: descarrega · botão direito: opções':'Clique: ajustes da camada · botão direito: remover'):'Clique para abrir');
         h+=`<div class="rvIt ${x.ab?'ab':''}" title="${esc(dica)}" draggable="true" ondragstart="rvDragIni(event,'${x.t}','${x.id}')" onclick="rvClicar(event,'${x.t}','${x.id}')" oncontextmenu="rvCtx(event,'${x.t}','${x.id}')">`
-          +`<span class="rvDt ${x.t==='bim'?'rvD3':'rvD2'}">${x.t==='bim'?'BIM':'2D'}</span><div class="tx"><span class="cod" title="${esc(x.cod)}">${esc(x.cod)}</span><span class="tt" title="${esc(x.tt)}">${esc(x.tt)}</span></div>${x.ant?'<span class="rvWarn" title="Etapa anterior">'+_icH('alerta',12)+'</span>':''}${st}</div>`;
+          +`<span class="rvDt ${x.t==='bim'?'rvD3':'rvD2'}">${x.t==='bim'?'BIM':'2D'}</span><div class="tx"><span class="cod" title="${esc(x.cod)}">${esc(x.cod)}</span><span class="tt" title="${esc(x.tt)}">${esc(x.tt)}</span>${x.t==='bim'?f3dEstLinha(x.id):''}</div>${x.t==='bim'?f3dEstChip(x.id):''}${x.ant?'<span class="rvWarn" title="Etapa anterior">'+_icH('alerta',12)+'</span>':''}${st}</div>`;
       });
       h+='</div>';
     });
@@ -13861,24 +13972,25 @@ async function rvVerificar(){
       CLASH_PARES=todos;
     }
     if(RV.vf.cmp){
-      const mi=(F3D.modelos||[]).findIndex(m=>m.arquivoId===RV.cmpArq), m=F3D.modelos[mi], lr=(m&&Array.isArray(RV.cmpRevs[m.documentoId]))?RV.cmpRevs[m.documentoId]:[], ant=lr.find(r=>r.arq===RV.cmpAnt);
+      const mi=(F3D.modelos||[]).findIndex(m=>m.arquivoId===RV.cmpArq), m=F3D.modelos[mi], lr=rvCmpLista(m), ant=lr.find(r=>r.arq===RV.cmpAnt);
       if(!m || !ant) avisos.push('Comparar revisões: escolha o modelo e a revisão anterior.');
       else {
-        bt.textContent='Abrindo '+ant.revisao+'…';
+        const deR=ant.base?(m.revisao||'')+' do projetista':ant.revisao, paraR=(m.revisao||'')+(m.estudo&&m.estudo.id?' + estudo “'+m.estudo.nome+'”':'');
+        bt.textContent='Abrindo '+deR+'…';
         await B3.abrirRevisaoAntiga(F3D,{ id:ant.arq, nome:m.nome, revisao:ant.revisao, url:()=>cdeSignedUrlApp(ant.path,'r2') });
-        bt.textContent='Comparando '+ant.revisao+' × '+m.revisao+'…';
+        bt.textContent='Comparando '+deR+' × '+paraR+'…';
         const r=await B3.compararRevisoes(F3D, mi, { tol:RV.cmpTol/100, props:RV.cmpProps });
         if(r.erro) avisos.push('Comparar revisões: '+r.erro);
         else {
-          RV_CMP={ mi, grupos:r.grupos, de:ant.revisao, para:m.revisao, nome:m.nome,
+          RV_CMP={ mi, grupos:r.grupos, de:deR, para:paraR, nome:m.nome,
             n:{ mud:r.nAlt+(RV.cmpProps?r.nProp:0), nov:r.nNovo, rem:r.nRem, igu:r.nIgual }, vis:'', cam:{ mud:true, nov:true, rem:true, igu:true }, transp:false,
             _auto:Object.entries(RV.vf).every(([k,v])=>k==='cmp'||!v) };   // só a comparação marcada → já abre na Sobreposta
-          avisos.push(m.nome+' '+ant.revisao+' → '+m.revisao+': '+r.nNovo+' nova(s), '+r.nRem+' removida(s), '+r.nAlt+' com geometria mudada'+(RV.cmpProps?', '+r.nProp+' com propriedade mudada':'')+', '+r.nIgual+' igual(is) · '+((r.ms||0)/1000).toFixed(1).replace('.',',')+' s.');
+          avisos.push(m.nome+' '+deR+' → '+paraR+': '+r.nNovo+' nova(s), '+r.nRem+' removida(s), '+r.nAlt+' com geometria mudada'+(RV.cmpProps?', '+r.nProp+' com propriedade mudada':'')+', '+r.nIgual+' igual(is) · '+((r.ms||0)/1000).toFixed(1).replace('.',',')+' s.');
           if(r.porPosicao) avisos.push(r.casados
             ? 'Comparar revisões: os identificadores (GlobalId) mudaram entre as revisões; casei '+r.casados+' peça(s) pela posição (mesma classe e mesma caixa).'
             : 'Comparar revisões: nenhuma peça casou, nem pelo identificador (GlobalId) nem pela posição — as revisões parecem exportadas de jeitos diferentes ('+ant.revisao+': '+r.nO+' peças; '+m.revisao+': '+r.nN+').');
           const IC={novo:['＋','rvCo'],removido:['−','rvCr'],deslocado:['~','rvCa'],modificado:['~','rvCa'],props:['~','rvCa']};
-          r.grupos.forEach((g,i)=>A.push({ tipo:'rev', ic:IC[g.tipo][0], cls:IC[g.tipo][1], titulo:g.titulo, sub:[g.pav||'sem pavimento', g.detalhe, ant.revisao+' → '+m.revisao].filter(Boolean).join(' · '), pi:i,
+          r.grupos.forEach((g,i)=>A.push({ tipo:'rev', ic:IC[g.tipo][0], cls:IC[g.tipo][1], titulo:g.titulo, sub:[g.pav||'sem pavimento', g.detalhe, deR+' → '+paraR].filter(Boolean).join(' · '), pi:i,
             key:'v:'+ant.arq+':'+m.arquivoId+':'+g.tipo+':'+g.cat+':'+g.pav }));
         }
       }
@@ -14203,11 +14315,13 @@ function rvCamCtx(ev,i){
 function rvCtx(ev, t, id){
   ev.preventDefault();
   if(t==='bim'){
+    const alvo=ev.currentTarget;
     const m=RV_MODS.find(x=>x.arquivoId===id);
     if(m && rvModAberto(m)){
       const ops=[{ic:'✕', t:'Descarregar do 3D', f:()=>rvAbrirMod(id)}];
       // Editor de IFC (estudo docs/estudo_edicao_ifc.md): página própria, em aba nova. Só a coordenação, nunca no celular.
-      if(!APP_PJ && !matchMedia('(max-width:760px)').matches) ops.push({ic:'✎', t:'Editar modelo ↗ (aba nova)', f:()=>window.open('editor_ifc.html?arq='+encodeURIComponent(id), '_blank')});
+      if(!APP_PJ && !matchMedia('(max-width:760px)').matches) ops.push({ic:'✎', t:'Editar modelo ↗ (aba nova)', f:()=>window.open('editor_ifc.html?arq='+encodeURIComponent(id)+'&estudo='+((F3D_EST[id]&&F3D_EST[id].id)||'0'), '_blank')});
+      if((F3D_ESTS[id]||[]).length || F3D_EST[id]) ops.push({ic:'◇', t:'Ver estudo ▸', f:()=>f3dEstMenu(alvo, id)});
       return rvMenu(ev, ops);
     }
     return rvClicarMod(ev,id);
@@ -14232,7 +14346,7 @@ document.addEventListener('keydown',e=>{ if(e.key==='Escape' && $('rvCamWin')) r
 // pergunta se quer salvar quando há mudança.
 let RV_AN_ABRINDO=null;   // id da análise em abertura: trava troca e salvar até terminar
 let RV_AN_PROX=null;      // clique feito durante a abertura (outra aba ou ＋): executa assim que terminar
-const rvAnSigMods=l=>(l||[]).map(m=>(m.documento_id||m.arquivo_id)+(m.cor||'')).sort().join(',');   // ordem de carga não é mudança
+const rvAnSigMods=l=>(l||[]).map(m=>(m.documento_id||m.arquivo_id)+(m.cor||'')+(m.estudo_id||'')).sort().join(',');   // ordem de carga não é mudança
 function rvAnSigCur(){ const c=_anColetar();
   return c.pranchas.map(p=>(p.cde_documento_id||p.arquivo_hash||p.prancha_id)+(p.cor||'')).join(',')+'|'+rvAnSigMods(c.modelos)+'|'+rvVerifSig(c.vista.verif)+'|'+pr3dSig(c.vista.pr3d); }
 function rvAnSigDe(an){
