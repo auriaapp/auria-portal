@@ -2614,9 +2614,15 @@ async function boot(){
     abrirDoCDE(_cdeDoc, _cdeRev)
       .then(()=>{ if(_apt) focarApontamento(_apt); })
       .catch(e=>alert('Erro ao abrir do CDE: '+(e.message||e)));
+  }else if(_qs.get('diario_ata_exp') && EMP){
+    // "Apontar no App" de um item de ata com o App fechado
+    diarioExpAta(_qs.get('diario_ata_exp'), _qs.get('diario_ata_item'), _qs.get('diario_modo'), _qs.get('diario_doc'));
   }else if(_qs.get('diario_exp') && EMP){
     // Exportar registro do Diário com o App fechado: o Diário abre este link.
     diarioExpDoLink(_qs.get('diario_exp'), _qs.get('diario_modo'), _qs.get('diario_doc'));
+  }else if(_qs.get('diario_reu') && EMP){
+    // Item 14: vínculo "Reunião do App" do Diário com o App fechado.
+    diarioAbrirReu(_qs.get('diario_an'), _qs.get('diario_reu')).catch(e=>rvAlerta('Diário: '+((e&&e.message)||e)));
   }else if(_apt && EMP){
     // Link direto p/ apontamento (busca do painel, BCF/Excel): sem prancha.
     focarApontamento(_apt);
@@ -3178,7 +3184,7 @@ async function carregarAnalises(){
   // (só se nada estiver aberto e o App não veio com um arquivo/apontamento no link).
   try{ if(EMP && _anIniEmp!==EMP.id){ _anIniEmp=EMP.id;
     const q=new URLSearchParams(location.search);
-    if(!EMBED && !APP_PJ && !q.get('cde_doc') && !q.get('cde_bim') && !q.get('apt') && !q.get('reuniao') && !ANALISE_ATUAL && !_anTemConteudo()){ const u=anUltDe(AN_PASTA); if(u && anSoCde(u)) setTimeout(()=>{ if(!ANALISE_ATUAL && !_anTemConteudo()) rvAnAbrir(u); }, 300); } } }catch(_){}
+    if(!EMBED && !APP_PJ && !q.get('cde_doc') && !q.get('cde_bim') && !q.get('apt') && !q.get('reuniao') && !q.get('diario_reu') && !q.get('diario_ata_exp') && !ANALISE_ATUAL && !_anTemConteudo()){ const u=anUltDe(AN_PASTA); if(u && anSoCde(u)) setTimeout(()=>{ if(!ANALISE_ATUAL && !_anTemConteudo()) rvAnAbrir(u); }, 300); } } }catch(_){}
 }
 let _anIniEmp=null;
 function _anTemConteudo(){ return !!(EMP && (LAYERS.length || (F3D && F3D.modelos && F3D.modelos.length))); }
@@ -7125,11 +7131,11 @@ function diarioAplicar(a, r){
     a.log_json=[{ data:hojeBr(), texto:'Apontamento '+g.id+' criado por '+USER.nome+' — Disciplina: '+disc+'.', tipo:'sistema' }];
   }
   a.titulo=r.titulo||'';
-  a.descricao=(r.texto ? r.texto+'\n\n' : '')+'Origem: registro '+r.codigo+' do Diário do Projeto.';
+  a.descricao=(r.texto ? r.texto+'\n\n' : '')+(r.ata ? 'Origem: '+r.codigo+' (ata do Diário do Projeto).' : 'Origem: registro '+r.codigo+' do Diário do Projeto.');
   const prazo=r.prazo ? isoToBr(r.prazo) : '';
   if(prazo) Object.values(a.participantes||{}).forEach(p=>{ if(!p.prazo) p.prazo=prazo; });
-  a.log_json=(a.log_json||[]).concat([{ data:hojeBr(), texto:'Criado a partir do registro '+r.codigo+' do Diário do Projeto.', tipo:'sistema' }]);
-  a._diario={ id:r.id, codigo:r.codigo };
+  a.log_json=(a.log_json||[]).concat([{ data:hojeBr(), texto:(r.ata?'Criado a partir da '+r.codigo+' (ata do Diário do Projeto).':'Criado a partir do registro '+r.codigo+' do Diário do Projeto.'), tipo:'sistema' }]);
+  a._diario={ id:r.id, codigo:r.codigo, ata:r.ata||null, item:r.item||null };   // ata+item: item de ata "Novo apontamento" (Diário, item 16)
 }
 function diarioNovoSemLocal(r){
   if(APP_RO){ roAviso(); return; }
@@ -7165,6 +7171,34 @@ async function diarioExpDoLink(id, modo, doc){
     await diarioExportar({ id:data.id, codigo:data.codigo, titulo:data.titulo, texto:data.texto, disciplina:disc, prazo:data.prazo||'' }, modo||'agora', doc||null, null);
   }catch(e){ alert('Diário: '+(e.message||e)); }
 }
+// Item 16 (Diário): item de ata "Novo apontamento" → editor preenchido; ao salvar, diario_ata_vincular_apt liga o item.
+async function diarioExpAta(ata, item, modo, doc){
+  try{
+    const { data, error }=await sb.from('diario_ata_auria').select('id,codigo,itens').eq('id',ata).maybeSingle();
+    if(error||!data) throw (error||new Error('ata não encontrada'));
+    const k=(data.itens||[]).findIndex(x=>x.id===item); if(k<0) throw new Error('item da ata não encontrado');
+    const it=data.itens[k], t=String(it.texto||'').trim().replace(/\s+/g,' ');
+    await diarioExportar({ id:null, ata:data.id, item:it.id, codigo:data.codigo+', item '+(k+1), titulo:t.length>110?t.slice(0,107)+'…':t,
+      texto:it.texto||'', disciplina:(it.discs||[]).find(d=>d!=='GER')||'', prazo:it.prazo||'' }, modo||'agora', doc||null, null);
+  }catch(e){ alert('Diário: '+(e.message||e)); }
+}
+// Item 14 (Diário): vínculo "Reunião do App" abre a análise dela e mostra a reunião no quadro.
+async function diarioAbrirReu(an, reu){
+  if(!EMP || !reu) return;
+  { const r=await sb.from('reuniao_auria').select('analise_id').eq('id',reu).maybeSingle(); if(r.data&&r.data.analise_id) an=r.data.analise_id; }   // a análise atual da reunião vale mais que a gravada no vínculo
+  if(!an){ rvAlerta('Esta reunião não foi encontrada ou você não tem acesso a ela.'); return; }
+  if(!(ANALISES||[]).some(a=>a.id===an)) await carregarAnalises();
+  if(!(ANALISES||[]).some(a=>a.id===an)){ rvAlerta('A análise desta reunião não está disponível para você.'); return; }
+  if(ANALISE_ATUAL!==an){
+    await rvAnAbrir(an);   // pergunta se houver alteração não salva
+    // análise com PDF local: o App pede os arquivos; espera o usuário escolher (até 3 min) e segue para o quadro
+    for(let i=0; ANALISE_ATUAL!==an && i<360; i++){ if(i===2) rvAviso('Selecione os PDFs locais da análise; a reunião abre no quadro em seguida.'); await new Promise(r=>setTimeout(r,500)); }
+    if(ANALISE_ATUAL!==an) return;
+  }
+  await reuCarregar(true);
+  if(!REUNIOES.some(r=>r.id===reu)){ rvAlerta('Reunião não encontrada nesta análise.'); return; }
+  await rqAbrir(reu);
+}
 window.addEventListener('message', async function(e){
   const d=e.data; if(!d || d.tipo!=='auria_diario' || e.origin!==location.origin || EMBED) return;
   try{
@@ -7180,6 +7214,10 @@ window.addEventListener('message', async function(e){
       await abrirDoCDE(d.doc, d.rev||null);
     } else if(d.acao==='exportar'){
       await diarioExportar(d.reg, d.modo, d.doc, d.rev);
+    } else if(d.acao==='exportar_ata'){
+      await diarioExportar(d.reg, d.modo, d.doc, d.rev);
+    } else if(d.acao==='reu'){
+      await diarioAbrirReu(d.an, d.reu);
     }
   }catch(err){ alert('Diário: '+(err.message||err)); }
 });
@@ -12686,7 +12724,9 @@ async function salvarApt(){
     }
     if(error) throw error;
     // Exportado do Diário do Projeto: liga o registro ao apontamento salvo.
-    if(a._diario && a._novo){ try{ const rv=await sb.rpc('diario_vincular_apt',{ p_item:a._diario.id, p_apt:a.id }); if(rv.error) console.warn('diário:',rv.error); }catch(_){} }
+    if(a._diario && a._novo){ try{ const rv=a._diario.ata
+        ? await sb.rpc('diario_ata_vincular_apt',{ p_ata:a._diario.ata, p_item:a._diario.item, p_apt:a.id })
+        : await sb.rpc('diario_vincular_apt',{ p_item:a._diario.id, p_apt:a.id }); if(rv.error) console.warn('diário:',rv.error); }catch(_){} }
     const _vAb=(antes.status!=='Resolvido' && a.status==='Resolvido') ? _vincAbertos(a) : [];   // 113 F4
     fecharApt();
     await carregarApts(); peerCall('__peerRecarregar');
