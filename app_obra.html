@@ -5130,9 +5130,11 @@ async function f3dModelosDoCde(){
   const { data:docs } = await sb.from('cde_documento_auria')
     .select('id,codigo,titulo,disciplina,campos').eq('empreendimento_id',EMP.id).eq('arquivado',false);
   if(!docs || !docs.length) return [];
-  const { data:revs } = await sb.from('cde_revisao_auria')
-    .select('id,documento_id,revisao,recebido_em').neq('status','DEVOLVIDO').in('documento_id', docs.map(d=>d.id));
-  if(!revs || !revs.length) return [];
+  // Todas as revisões (inclusive devolvidas) só para o aviso do item 9d; a escolha segue sem as devolvidas.
+  const { data:revsTodas } = await sb.from('cde_revisao_auria')
+    .select('id,documento_id,revisao,recebido_em,status').in('documento_id', docs.map(d=>d.id));
+  const revs=(revsTodas||[]).filter(r=>r.status!=='DEVOLVIDO');
+  if(!revs.length) return [];
   // ifc_schema é coluna nova (supabase_ifc_schema.sql): sem ela, cai para a lista antiga.
   const _q=c=>sb.from('cde_arquivo_auria').select(c).in('revisao_id', revs.map(r=>r.id)).eq('frag_status','pronto');
   let { data:arqs, error:_e } = await _q('id,revisao_id,nome,extensao,frag_status,frag_path,storage_path,storage_provider,ifc_schema');
@@ -5150,7 +5152,23 @@ async function f3dModelosDoCde(){
     if(!atual || new Date(r.recebido_em||0) > new Date(atual.rev.recebido_em||0))
       porDoc[d.id]={ arq:a, rev:r, doc:d };
   });
+  // Item 9d do CDE (2026-12-17): a revisão mais nova do documento não tem 3D (convertendo,
+  // falhou ou devolvida) e por isso aparece a anterior → a lista diz isso, em vez de calar.
+  const topoDe={}; (revsTodas||[]).forEach(r=>{ const t=topoDe[r.documento_id]; if(!t || new Date(r.recebido_em||0)>new Date(t.recebido_em||0)) topoDe[r.documento_id]=r; });
+  const cands=[]; Object.values(porDoc).forEach(x=>{ const t=topoDe[x.doc.id];
+    if(t && t.id!==x.rev.id && new Date(t.recebido_em||0)>new Date(x.rev.recebido_em||0)){ x.topo=t; cands.push(t.id); } });
+  if(cands.length){
+    try{
+      const { data:ai } = await sb.from('cde_arquivo_auria').select('revisao_id,extensao,frag_status').in('revisao_id', cands).is('removido_em', null);
+      const semOk={}; (ai||[]).forEach(a=>{ if(String(a.extensao||'').toLowerCase()==='ifc' && a.frag_status!=='pronto') semOk[a.revisao_id]=a.frag_status||''; });
+      Object.values(porDoc).forEach(x=>{ if(!x.topo || !(x.topo.id in semOk)) return;
+        const st=semOk[x.topo.id], n=x.topo.revisao||'';
+        x.aviso = (x.topo.status!=='DEVOLVIDO' && (st==='pendente'||st==='processando'))
+          ? n+' ainda convertendo, mostrando a anterior' : n+' sem 3D, mostrando a anterior'; });
+    }catch(_){ /* sem o aviso, a lista continua certa */ }
+  }
   return Object.values(porDoc).map(x=>({
+    avisoRev: x.aviso || '',
     etapa: _etapaDoDoc(x.doc),
     arquivoId: x.arq.id,
     path: x.arq.frag_path,
@@ -5605,7 +5623,9 @@ function f3dRenderLista(){
       + `<div class="mitem${on?' on':''}${aberto?' aberto':''}" onclick="f3dCardClick(${i})" title="${on?'Clique para descarregar':'Clique para carregar o modelo'}">`
       + `<span class="molho">${on?OLHO_ON:OLHO_OFF}</span>`
       + `<span class="mn"><b title="${esc(m.titulo||m.nome)}">${esc(m.nome)}</b>`
-      + `<small>${esc(meta)}${m.ifc?` <span title="Versão do IFC (FILE_SCHEMA)" style="font-family:var(--mono,monospace);font-size:9.5px;font-weight:700;padding:0 5px;border-radius:5px;background:rgba(34,211,238,.14);color:#22D3EE">${esc(m.ifc)}</span>`:''}</small></span>`
+      + `<small>${esc(meta)}${m.ifc?` <span title="Versão do IFC (FILE_SCHEMA)" style="font-family:var(--mono,monospace);font-size:9.5px;font-weight:700;padding:0 5px;border-radius:5px;background:rgba(34,211,238,.14);color:#22D3EE">${esc(m.ifc)}</span>`:''}</small>`
+      + (m.avisoRev?`<small style="display:block;color:#F87171" title="A revisão mais nova deste modelo não gerou o 3D; o CDE mostra o motivo">${esc(m.avisoRev)}</small>`:'')
+      + `</span>`
       + `<span class="mcaret" onclick="event.stopPropagation();f3dTreeOpen(${i})" title="${aberto?'Fechar a árvore':'Ver a árvore do modelo'}" style="cursor:pointer;color:#94a3b8;flex:none;padding:2px 5px">${aberto?'▾':'▸'}</span>`
       + `</div>`
       + (aberto?`<div class="mtree" id="mtreeInline"><div class="tvazio">Carregando…</div></div>`:'')

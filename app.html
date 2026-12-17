@@ -7378,9 +7378,11 @@ async function f3dModelosDoCde(){
   const { data:docs } = await sb.from('cde_documento_auria')
     .select('id,codigo,titulo,disciplina,campos').eq('empreendimento_id',EMP.id).eq('arquivado',false);
   if(!docs || !docs.length) return [];
-  const { data:revs } = await sb.from('cde_revisao_auria')
-    .select('id,documento_id,revisao,recebido_em').neq('status','DEVOLVIDO').in('documento_id', docs.map(d=>d.id));
-  if(!revs || !revs.length) return [];
+  // Todas as revisões (inclusive devolvidas) só para o aviso do item 9d; a escolha segue sem as devolvidas.
+  const { data:revsTodas } = await sb.from('cde_revisao_auria')
+    .select('id,documento_id,revisao,recebido_em,status').in('documento_id', docs.map(d=>d.id));
+  const revs=(revsTodas||[]).filter(r=>r.status!=='DEVOLVIDO');
+  if(!revs.length) return [];
   // ifc_schema é coluna nova (supabase_ifc_schema.sql): sem ela, cai para a lista antiga.
   const _q=c=>sb.from('cde_arquivo_auria').select(c).in('revisao_id', revs.map(r=>r.id)).eq('frag_status','pronto');
   let { data:arqs, error:_e } = await _q('id,revisao_id,nome,extensao,frag_status,frag_path,storage_path,storage_provider,ifc_schema');
@@ -7398,7 +7400,23 @@ async function f3dModelosDoCde(){
     if(!atual || new Date(r.recebido_em||0) > new Date(atual.rev.recebido_em||0))
       porDoc[d.id]={ arq:a, rev:r, doc:d };
   });
+  // Item 9d do CDE (2026-12-17): a revisão mais nova do documento não tem 3D (convertendo,
+  // falhou ou devolvida) e por isso aparece a anterior → a lista diz isso, em vez de calar.
+  const topoDe={}; (revsTodas||[]).forEach(r=>{ const t=topoDe[r.documento_id]; if(!t || new Date(r.recebido_em||0)>new Date(t.recebido_em||0)) topoDe[r.documento_id]=r; });
+  const cands=[]; Object.values(porDoc).forEach(x=>{ const t=topoDe[x.doc.id];
+    if(t && t.id!==x.rev.id && new Date(t.recebido_em||0)>new Date(x.rev.recebido_em||0)){ x.topo=t; cands.push(t.id); } });
+  if(cands.length){
+    try{
+      const { data:ai } = await sb.from('cde_arquivo_auria').select('revisao_id,extensao,frag_status').in('revisao_id', cands).is('removido_em', null);
+      const semOk={}; (ai||[]).forEach(a=>{ if(String(a.extensao||'').toLowerCase()==='ifc' && a.frag_status!=='pronto') semOk[a.revisao_id]=a.frag_status||''; });
+      Object.values(porDoc).forEach(x=>{ if(!x.topo || !(x.topo.id in semOk)) return;
+        const st=semOk[x.topo.id], n=x.topo.revisao||'';
+        x.aviso = (x.topo.status!=='DEVOLVIDO' && (st==='pendente'||st==='processando'))
+          ? n+' ainda convertendo, mostrando a anterior' : n+' sem 3D, mostrando a anterior'; });
+    }catch(_){ /* sem o aviso, a lista continua certa */ }
+  }
   return Object.values(porDoc).map(x=>({
+    avisoRev: x.aviso || '',
     etapa: _etapaDoDoc(x.doc),
     arquivoId: x.arq.id,
     path: x.arq.frag_path,
@@ -7987,7 +8005,9 @@ function f3dRenderLista(){
       + `<div class="mitem${on?' on':''}${aberto?' aberto':''}" onclick="f3dCardClick(${i})" title="${on?'Clique para descarregar':'Clique para carregar o modelo'}">`
       + `<span class="molho">${on?OLHO_ON:OLHO_OFF}</span>`
       + `<span class="mn"><b title="${esc(m.titulo||m.nome)}">${esc(m.nome)}</b>`
-      + `<small>${esc(meta)}${m.ifc?` <span title="Versão do IFC (FILE_SCHEMA)" style="font-family:var(--mono,monospace);font-size:9.5px;font-weight:700;padding:0 5px;border-radius:5px;background:rgba(34,211,238,.14);color:#22D3EE">${esc(m.ifc)}</span>`:''}</small></span>`
+      + `<small>${esc(meta)}${m.ifc?` <span title="Versão do IFC (FILE_SCHEMA)" style="font-family:var(--mono,monospace);font-size:9.5px;font-weight:700;padding:0 5px;border-radius:5px;background:rgba(34,211,238,.14);color:#22D3EE">${esc(m.ifc)}</span>`:''}</small>`
+      + (m.avisoRev?`<small style="display:block;color:#F87171" title="A revisão mais nova deste modelo não gerou o 3D; o CDE mostra o motivo">${esc(m.avisoRev)}</small>`:'')
+      + `</span>`
       + `<span class="mcaret" onclick="event.stopPropagation();f3dTreeOpen(${i})" title="${aberto?'Fechar a árvore':'Ver a árvore do modelo'}" style="cursor:pointer;color:#94a3b8;flex:none;padding:2px 5px">${aberto?'▾':'▸'}</span>`
       + `</div>`
       + (aberto?`<div class="mtree" id="mtreeInline"><div class="tvazio">Carregando…</div></div>`:'')
@@ -13648,7 +13668,7 @@ function rvNavRender(){
   const bate=x=>{ if(!termos.length) return true; const hay=_sa(x.cod+' '+x.tt+' '+x.disc+' '+((typeof COD_DISC!=='undefined'&&COD_DISC[x.disc])||'')); return termos.every(t=>hay.includes(t)); };
   const itens=[];
   RV_DOCS.forEach(d=>itens.push({t:'2d', id:d.id, disc:d.disciplina||'—', e:RV_ETAPA[d.id]||'', cod:d.codigo||'', tt:d.titulo||'', ab:rv2dAberto(d.id)||RV_PEER_IT.some(x=>x.t==='2'&&x.id===d.id)}));
-  RV_MODS.forEach((m,i)=>itens.push({t:'bim', id:m.arquivoId, mi:i, disc:m.disciplina||'—', e:m.etapa||'', cod:m.nome||'', tt:(m.titulo||'')+(m.revisao?' · rev '+m.revisao:''), ab:rvModAberto(m)}));
+  RV_MODS.forEach((m,i)=>itens.push({t:'bim', id:m.arquivoId, mi:i, disc:m.disciplina||'—', e:m.etapa||'', cod:m.nome||'', tt:(m.titulo||'')+(m.revisao?' · rev '+m.revisao:''), av:m.avisoRev||'', ab:rvModAberto(m)}));
   const T=rvTopos(); itens.forEach(x=>{ x.ant=rvEhAnt(x.t,x.disc,x.e,T); });
   rvRail(itens);
   const so=rvSo(), soAb=RV_FILTRO==='ab';
@@ -13684,7 +13704,7 @@ function rvNavRender(){
         const st = !x.ab?'':'<span class="rvSt" style="background:var(--rvLarT);color:var(--rvLar)">'+(rvDuplaAgora()?(naDir?'Direita':'Esquerda'):(x.t==='bim'?(f3dEstAtivo(x.id)?'◇ estudo':'● no 3D'):(rvEhBase(x.id)?(PR3D.on&&PR3D.pid&&PRANCHA&&LAYERS[0]&&LAYERS[0].prancha.cde_documento_id===x.id?'base · no 3D':'base'):'camada')))+'</span>';
         const dica=(x.ant?'Etapa anterior — '+rvEtapaAtual(x.t,x.disc,T)+' é a atual. ':'')+(x.ab?(x.t==='bim'?'Clique: descarrega · botão direito: opções':'Clique: ajustes da camada · botão direito: remover'):'Clique para abrir');
         h+=`<div class="rvIt ${x.ab?'ab':''}" title="${esc(dica)}" draggable="true" ondragstart="rvDragIni(event,'${x.t}','${x.id}')" onclick="rvClicar(event,'${x.t}','${x.id}')" oncontextmenu="rvCtx(event,'${x.t}','${x.id}')">`
-          +`<span class="rvDt ${x.t==='bim'?'rvD3':'rvD2'}">${x.t==='bim'?'BIM':'2D'}</span><div class="tx"><span class="cod" title="${esc(x.cod)}">${esc(x.cod)}</span><span class="tt" title="${esc(x.tt)}">${esc(x.tt)}</span>${x.t==='bim'?f3dEstLinha(x.id):''}</div>${x.t==='bim'?f3dEstChip(x.id):''}${x.ant?'<span class="rvWarn" title="Etapa anterior">'+_icH('alerta',12)+'</span>':''}${st}</div>`;
+          +`<span class="rvDt ${x.t==='bim'?'rvD3':'rvD2'}">${x.t==='bim'?'BIM':'2D'}</span><div class="tx"><span class="cod" title="${esc(x.cod)}">${esc(x.cod)}</span><span class="tt" title="${esc(x.tt)}">${esc(x.tt)}</span>${x.t==='bim'?f3dEstLinha(x.id):''}${x.av?`<span style="display:block;font-size:10.5px;line-height:1.3;color:#F87171" title="A revisão mais nova deste modelo não gerou o 3D; o CDE mostra o motivo">${esc(x.av)}</span>`:''}</div>${x.t==='bim'?f3dEstChip(x.id):''}${x.ant?'<span class="rvWarn" title="Etapa anterior">'+_icH('alerta',12)+'</span>':''}${st}</div>`;
       });
       h+='</div>';
     });
@@ -13797,7 +13817,7 @@ function rvModLista(){
     if(!m.ifc && m.arq) ifcSchemaDetectar(m.arq, cdeSignedUrlApp).then(s=>{ if(s){ m.ifc=s; f3dRenderLista(); } });
     return `<div class="mcard" data-i="${i}"><div class="rvPr sg ${off?'oculta':''} ${ant?'ant':''}" style="--cor:${RV_MOD_COR.get(m.arquivoId)||RV_COR_ORIG};cursor:default" title="${esc(m.titulo||m.nome)}${nome?' · '+esc(nome):''}">
       <button class="rvOlho ${off?'off':''}" onclick="rvModVis(${i})" title="${off?'Mostrar':'Ocultar'} (continua carregado)">${off?'◌':'👁'}</button>${rvSgHtml(sig,m.nome)}<button type="button" class="rvCorB" onclick="rvModCorAbrir(${i},event)" title="Cor do modelo" aria-label="Escolher a cor do modelo ${esc(sig)}"><span class="bar"></span></button>
-      <div class="mid"><div class="t1">${rvLadoTag('3',rvJanDe('3'))}${et?`<span class="rvPrEt ${ant?'ant':''}" title="${ant?'Etapa anterior — '+esc(rvEtapaAtual('bim',sig,T))+' é a atual':'Etapa '+esc(et)+(ETAPA_NOME[et]?' · '+ETAPA_NOME[et]:'')}">${esc(et)}</span>`:''}${m.revisao?`<span class="rvPrBase">${esc(m.revisao)}</span>`:''}${m.ifc?`<span class="rvPrBase" title="Versão do IFC (FILE_SCHEMA)" style="color:#22D3EE">${esc(m.ifc)}</span>`:''}</div><span class="cod">${esc(m.nome)}</span></div>
+      <div class="mid"><div class="t1">${rvLadoTag('3',rvJanDe('3'))}${et?`<span class="rvPrEt ${ant?'ant':''}" title="${ant?'Etapa anterior — '+esc(rvEtapaAtual('bim',sig,T))+' é a atual':'Etapa '+esc(et)+(ETAPA_NOME[et]?' · '+ETAPA_NOME[et]:'')}">${esc(et)}</span>`:''}${m.revisao?`<span class="rvPrBase">${esc(m.revisao)}</span>`:''}${m.ifc?`<span class="rvPrBase" title="Versão do IFC (FILE_SCHEMA)" style="color:#22D3EE">${esc(m.ifc)}</span>`:''}</div><span class="cod">${esc(m.nome)}</span>${m.avisoRev?`<span style="display:block;font-size:10.5px;line-height:1.3;color:#F87171" title="A revisão mais nova deste modelo não gerou o 3D; o CDE mostra o motivo">${esc(m.avisoRev)}</span>`:''}</div>
       <div class="acts"><button class="rvIb" onclick="f3dTreeOpen(${i})" title="${aberto?'Fechar a árvore':'Ver a árvore do modelo'}">${aberto?'▾':'▸'}</button><button class="rvIb del" onclick="f3dTogglSel(${i},false)" title="Tirar da análise (descarrega)">✕</button></div>
     </div>${aberto?'<div class="mtree" id="mtreeInline"><div class="tvazio">Carregando…</div></div>':''}</div>`;
   }).join('')+'</div>'; rvIcAqui(el);

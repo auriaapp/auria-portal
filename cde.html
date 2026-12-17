@@ -184,6 +184,18 @@
   .cdeWin-ressalva{display:none;flex:none;align-items:center;gap:8px;background:#E8960A;color:#231703;
     padding:5px 12px;font-size:11.5px;font-weight:700;line-height:1.3}
   .cdeWin-ressalva.on{display:flex}
+  /* Item 9a (2026-12-17): o 3D mostra uma revisão anterior porque a mais nova não abre.
+     Informativa, não é proibição: navy claro, sem listras (mockups/cde_modelo_defeituoso_avisos.html). */
+  .cdeWin-rev3d{display:none;flex:none;align-items:center;gap:8px;background:#E9EEF5;color:#1E3A5F;
+    font-size:11.5px;padding:4px 10px;border-bottom:1px solid #C6D2E1}
+  .cdeWin-rev3d.on{display:flex}
+  .cdeWin-rev3d span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:help}
+  .cdeWin-rev3d b{font-family:var(--mono)}
+  .cdeWin-rev3d a{color:inherit;font-weight:700;text-decoration:underline;cursor:pointer;white-space:nowrap}
+  body.dark .cdeWin-rev3d{background:#1B2A40;color:#C7D5E8;border-color:#26324A}
+  .fdoc .frev3d{margin-left:6px;font-size:9.5px;font-weight:800;letter-spacing:.04em;font-family:var(--mono);color:#8A1F1F;
+    background:#FBEAEA;border:1px solid #E8B4B4;border-radius:8px;padding:1px 6px;white-space:nowrap;cursor:help}
+  body.dark .fdoc .frev3d{color:#FCA5A5;background:rgba(248,113,113,.12);border-color:rgba(248,113,113,.4)}
   .cdeWin-ressalva b{text-transform:uppercase;letter-spacing:.06em;font-size:10.5px;
     background:rgba(0,0,0,.14);padding:2px 8px;border-radius:6px;flex:none}
   .cdeWin-ressalva span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:help}
@@ -729,7 +741,8 @@
   .modal-h button.x{background:none;border:none;color:var(--mut);font-size:22px;cursor:pointer;line-height:1}
   .modal-b{padding:18px 20px;overflow-y:auto}
   .modal-f{padding:13px 20px;border-top:1px solid var(--line);display:flex;align-items:center;gap:11px}
-  .modal-f .msg{font-size:12.5px;color:var(--mut);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* pre-line: a lista de arquivos recusados (um por linha) cabia numa linha só e era cortada com "…" */
+  .modal-f .msg{font-size:12.5px;color:var(--mut);display:block;white-space:pre-line;overflow:auto;max-height:8.5em;line-height:1.4}
   .prog{height:7px;background:var(--panel2);border:1px solid var(--line);border-radius:5px;overflow:hidden}
   .prog>i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s}
 
@@ -769,6 +782,8 @@
   .afile .sz{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
   .rev-acts{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:7px;flex-wrap:wrap;align-items:center}
   .rev-acts .lbl{font-size:11.5px;color:var(--mut);margin-right:3px}
+  .rev-acts .rev-trava{flex-basis:100%;font-size:11.5px;color:#7C3E06;background:#FDF3E1;border:1px solid #F0C27A;border-radius:7px;padding:6px 9px;line-height:1.4}
+  body.dark .rev-acts .rev-trava{color:#FCD38D;background:rgba(232,150,10,.12);border-color:rgba(232,150,10,.4)}
   .ressalva{font-size:12px;color:var(--warn);border:1px solid var(--line);border-radius:8px;padding:7px 11px;margin:0 14px 10px}
   .det-recep{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:11px 14px;margin-bottom:14px}
   .det-log{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
@@ -1991,7 +2006,7 @@ async function mpCarregarCfg(){
   return MP_CFG;
 }
 function mpFechar(){ $('ovModPrinc').classList.remove('on'); }
-function _mpIfcs(){ return DOCS.filter(d=>((d.atual&&d.atual.arqs)||[]).some(a=>(a.extensao||'').toLowerCase()==='ifc' && a.frag_status==='pronto')); }
+function _mpIfcs(){ return DOCS.filter(d=>!!bim3dDe(d).ifc); }   // item 9a: vale a última revisão que abre
 async function mpAbrir(docId){
   const d=DOCS.find(x=>x.id===docId); if(!d) return;
   MP.doc=d; MP.andares=[]; MP.sel={};
@@ -2512,6 +2527,27 @@ async function ifcSchemaDetectar(arq, signFn){
 function arquivoIfcDe(d){
   return ((d.atual&&d.atual.arqs)||[]).find(a=>(a.extensao||'').toLowerCase()==='ifc');
 }
+// Item 9a (2026-12-17, caso Q Tower EST R02): o 3D abre a revisão mais nova (não
+// devolvida) que TEM o modelo pronto. Revisão nova convertendo, com falha ou devolvida
+// por defeito não esconde mais a anterior que funciona. 'nova' = a revisão mais recente
+// cujo 3D não abre, para os avisos. O banco faz o mesmo no federado salvo
+// (cde_federacao_abrir) e não deixa liberar revisão sem 3D (trg_cde_rev_guard_3d).
+function _ifcDaRev(r){ return ((r&&r.arqs)||[]).find(a=>(a.extensao||'').toLowerCase()==='ifc'); }
+function bim3dDe(d){
+  const rs=d.revs||[];
+  const rev=rs.find(r=>{ const a=_ifcDaRev(r); return r.status!=='DEVOLVIDO' && a && a.frag_status==='pronto' && a.frag_path; })||null;
+  const topo=rs[0]||null, it=_ifcDaRev(topo);
+  const nova=(topo && topo!==rev && it && it.frag_status!=='pronto') ? topo : null;
+  return { rev, ifc: rev?_ifcDaRev(rev):null, nova, novaIfc: nova?it:null };
+}
+// Texto curto do aviso ("a R02 não gerou o 3D…"), ou '' quando não há o que avisar.
+function bim3dAviso(b){
+  if(!b || !b.nova || !b.rev) return '';
+  const n=b.nova.revisao||'', st=(b.novaIfc||{}).frag_status;
+  if(b.nova.status==='DEVOLVIDO') return 'a '+n+' não gerou o 3D e foi devolvida ao projetista';
+  if(st==='pendente'||st==='processando') return 'a '+n+' ainda está convertendo';
+  return 'a '+n+' não gerou o 3D';
+}
 // Item 87: ordem das etapas — a da convenção quando existir; senão a sequência usual
 // de projeto. Serve para saber o que é "etapa anterior" e poder escondê-la.
 // Ordem das fases (2026-11-08, usuário): EP > PL > AP (AP1, AP2…) > PE > EX > AB. PL vem ANTES do AP.
@@ -2572,6 +2608,14 @@ function cardFdocBim(d){
   const chk = MULTI_MODE ? `<input type="checkbox" class="multiChk" ${MULTI_SEL.has(d.id)?'checked':''} onclick="event.stopPropagation();toggleMultiSel('${d.id}')">` : '';
 
   const st = ifc.frag_status || null;
+  // Item 9a: a revisão vigente ainda não tem 3D, mas uma anterior tem → oferece a anterior,
+  // dizendo qual é. O estado da nova (convertendo/falhou/reenviar) continua ao lado.
+  const b3 = bim3dDe(d);
+  const verAnt = (st!=='pronto' && b3.ifc && b3.rev!==d.atual)
+    ? `<button class="btn sec sm" onclick="event.stopPropagation();abrirBim3D('${d.id}')" title="A ${esc(d.atual.revisao||'')} ainda não tem 3D. Abre a ${esc(b3.rev.revisao||'')}, a última revisão que abre."><svg class="ci" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.6 3.6 6.8v6.4L10 16.4l6.4-3.2V6.8z"/><path d="M3.6 6.8 10 10l6.4-3.2M10 10v6.4"/></svg> Ver em 3D · ${esc(b3.rev.revisao||'')}</button> ` : '';
+  // A mais nova foi devolvida sem gerar o 3D: chip ao lado do código (a vigente segue valendo).
+  const chip3d = (b3.nova && b3.nova.status==='DEVOLVIDO' && b3.rev===d.atual)
+    ? `<span class="frev3d" title="${esc('A '+(b3.nova.revisao||'')+' não gerou o 3D e foi devolvida ao projetista.'+((b3.novaIfc&&b3.novaIfc.frag_error)?'\n'+b3.novaIfc.frag_error:''))}">${esc(b3.nova.revisao||'')} sem 3D</span>` : '';
   let selo;
   if(st==='pronto'){
     selo = `<button class="btn sec sm" onclick="event.stopPropagation();abrirBim3D('${d.id}')" title="Abrir o visualizador 3D"><svg class="ci" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.6 3.6 6.8v6.4L10 16.4l6.4-3.2V6.8z"/><path d="M3.6 6.8 10 10l6.4-3.2M10 10v6.4"/></svg> Ver em 3D</button>`;
@@ -2605,10 +2649,10 @@ function cardFdocBim(d){
   return `<div class="fdoc ${DOC_SEL&&DOC_SEL.id===d.id?'sel':''}" data-doc="${d.id}" onclick="${abrir}" style="flex-wrap:wrap">
     ${chk}
     <span class="fbarra" style="background:${cor}" title="${esc(s?s.rotulo:'sem revisão')}"></span>
-    <span class="fmeta"><span class="fc">${esc(d.codigo)}${verIfc}</span>${_docTit(d)?`<br><span class="ft">${esc(_docTit(d))}</span>`:''}${_statusTxt(s,d)}<span class="fchips">${fmtChips(d)}</span></span>
+    <span class="fmeta"><span class="fc">${esc(d.codigo)}${verIfc}${chip3d}</span>${_docTit(d)?`<br><span class="ft">${esc(_docTit(d))}</span>`:''}${_statusTxt(s,d)}<span class="fchips">${fmtChips(d)}</span></span>
     ${_colunaData(d)}
     <button class="fkebab" title="Opções" onclick="docMenuOpen(event,'${d.id}')">⋮</button>
-    <div style="flex-basis:100%;margin-top:4px" onclick="event.stopPropagation()">${selo}</div>
+    <div style="flex-basis:100%;margin-top:4px" onclick="event.stopPropagation()">${verAnt}${selo}</div>
   </div>`;
 }
 // Card da federação salva (azul claro). Mostra quantos componentes estão com o
@@ -2640,7 +2684,10 @@ async function abrirFedSalva(fid){
   if(faltam.length && !confirm('Estes ficam de fora (3D não convertido ou sem revisão):\n\n  '
       + faltam.map(x=>x.codigo).join('\n  ') + '\n\nAbrir os '+prontos.length+' prontos?')) return;
   const w=new CdeWin(); focar(w); atualizarVempty(); atualizarTaskbar();
-  await w.setModelosFederados(prontos.map(x=>({ path:x.frag_path, nome:x.codigo+(x.revisao?(' '+x.revisao):''), provider:x.storage_provider||'r2' })), f.nome, fid, f.documentos||[]);
+  // Item 9a: o banco já entrega a última revisão que abre; aqui só se avisa quando não é a mais nova.
+  const avisos=prontos.map(x=>{ const d=DOCS.find(y=>y.id===x.documento_id); const t=d?bim3dAviso(bim3dDe(d)):'';
+    return t ? (x.codigo+' na '+(x.revisao||'')+': '+t) : ''; });
+  await w.setModelosFederados(prontos.map(x=>({ path:x.frag_path, nome:x.codigo+(x.revisao?(' '+x.revisao):''), provider:x.storage_provider||'r2' })), f.nome, fid, f.documentos||[], avisos);
 }
 // Federação → App: mesmo caminho do "Abrir no App" da seleção múltipla (cde_bim=arquivos),
 // com a revisão vigente de cada componente.
@@ -2778,8 +2825,8 @@ function abrirBimNoApp(docIds){
   const arqs=[], semModelo=[];
   (docIds||[]).forEach(id=>{
     const d=DOCS.find(x=>x.id===id); if(!d) return;
-    const a=arquivoIfcDe(d);
-    if(a && a.frag_status==='pronto' && a.frag_path) arqs.push(a.id);
+    const a=bim3dDe(d).ifc;   // item 9a: a última revisão que abre
+    if(a) arqs.push(a.id);
     else semModelo.push(d.codigo||'(sem código)');
   });
   if(!arqs.length){
@@ -2813,12 +2860,15 @@ async function fedSalvarSelecao(){
   multiConcluir();
 }
 async function abrirBimFederado(){
-  const modelos=[], semModelo=[];
+  const modelos=[], semModelo=[], avisos=[];
   [...MULTI_SEL].forEach(id=>{
     const d=DOCS.find(x=>x.id===id); if(!d) return;
-    const a=arquivoIfcDe(d);
-    if(a && a.frag_status==='pronto' && a.frag_path)
-      modelos.push({ path:a.frag_path, nome:d.codigo||a.nome, provider:'r2' });
+    const b=bim3dDe(d), a=b.ifc;   // item 9a: a última revisão que abre
+    if(a){
+      const ant = b.rev!==d.atual;
+      modelos.push({ path:a.frag_path, nome:(d.codigo||a.nome)+(ant?(' '+(b.rev.revisao||'')):''), provider:'r2' });
+      const t=bim3dAviso(b); if(t) avisos.push((d.codigo||'')+' na '+(b.rev.revisao||'')+': '+t);
+    }
     else semModelo.push(d.codigo||'(sem código)');
   });
   if(!modelos.length){
@@ -2834,7 +2884,7 @@ async function abrirBimFederado(){
   const w = new CdeWin();
   focar(w); atualizarVempty(); atualizarTaskbar();
   multiConcluir();
-  await w.setModelosFederados(modelos, null, null, docIds);
+  await w.setModelosFederados(modelos, null, null, docIds, avisos);
 }
 
 
@@ -3947,6 +3997,7 @@ class CdeWin {
       // Faixa da Camada 3 — fica entre o cabeçalho e o desenho, nunca some com scroll.
       + '<div class="cdeWin-analise"><span>⚠ Em análise — não liberado para execução</span></div>'
       + '<div class="cdeWin-ressalva"><b>Ressalvas</b><span></span></div>'
+      + '<div class="cdeWin-rev3d"><span></span><a>Ver detalhes</a></div>'
       + '<div class="cdeWin-body">'
       +   '<div class="cdeWin-stage"><div class="cdeWin-paper"></div><canvas></canvas>'
       +     '<div class="cdeWin-cmpClip"><canvas></canvas></div>'
@@ -4041,6 +4092,7 @@ class CdeWin {
     // Item 119: a tag de status é o atalho natural para o histórico da prancha.
     this.statusEl.addEventListener('click', (ev)=>{ ev.stopPropagation(); if(this.DOC_SEL){ focar(this); abrirDetalhes(); } });
     this.ressalvaEl = w.querySelector('.cdeWin-ressalva');
+    this.rev3dEl = w.querySelector('.cdeWin-rev3d');
     this.analiseEl= w.querySelector('.cdeWin-analise');
     this.marcaEl  = w.querySelector('.cdeWin-marca');
     this.stage    = w.querySelector('.cdeWin-stage');
@@ -4546,6 +4598,12 @@ class CdeWin {
       if(e==='ifc' && a.frag_status==='pronto' && a.frag_path && !this.VIEW_FRAG)
         this.VIEW_FRAG = [{ path:a.frag_path, nome:a.nome, provider:'r2' }];
     });
+    // Item 9a: revisão vigente sem 3D pronto → a última que abre, com faixa explicando.
+    const b3 = docEhBim(doc) ? bim3dDe(doc) : null;
+    if(!this.VIEW_FRAG && b3 && b3.ifc) this.VIEW_FRAG = [{ path:b3.ifc.frag_path, nome:b3.ifc.nome, provider:'r2' }];
+    const av3d = (b3 && b3.ifc && this.VIEW_FRAG && this.VIEW_FRAG[0].path===b3.ifc.frag_path) ? bim3dAviso(b3) : '';
+    this.rev3dFaixa(av3d ? ('Mostrando a <b>'+esc(b3.rev.revisao||'')+'</b>: '+esc(av3d)+'.') : '',
+      (b3 && b3.novaIfc && b3.novaIfc.frag_error) || '', ()=>abrirDoc(doc.id));
     // Pins do App (Elo C) — resetar e carregar em segundo plano
     this.CDE_APTS=[]; this.CDE_PRANCHA_ID=null; this.renderPinsCDE();
     this.carregarPinsCDE(doc.id).catch(e=>console.warn('pins CDE:', e.message||e));
@@ -4569,10 +4627,19 @@ class CdeWin {
     await this.abrirFormato(fmt);
     if(fmt==='pdf') this.carregarDestaques(doc.id);
   }
+  // Faixa "Mostrando a R01: a R02 não gerou o 3D" (item 9a). html = '' esconde.
+  rev3dFaixa(html, dica, aoClicar){
+    const el=this.rev3dEl; if(!el) return;
+    el.classList.toggle('on', !!html);
+    const sp=el.querySelector('span'), a=el.querySelector('a');
+    sp.innerHTML = html||''; sp.title = dica||'';
+    a.style.display = aoClicar ? '' : 'none';
+    a.onclick = aoClicar ? (ev=>{ ev.preventDefault(); aoClicar(); }) : null;
+  }
   // Janela federada: várias disciplinas numa cena só. Não pertence a um
   // documento (DOC_SEL fica null), então nada que dependa de "a prancha desta
   // janela" se aplica aqui — inclusive o reaproveitamento em openDocInWindow.
-  async setModelosFederados(modelos, nomeFed, fedId, docIds){
+  async setModelosFederados(modelos, nomeFed, fedId, docIds, avisos){
     this.DOC_SEL = null;
     this.isFed = true;
     this.fedId = fedId || null;          // federação salva (⋮ oferece QR/renomear)
@@ -4584,6 +4651,9 @@ class CdeWin {
     this.statusEl.style.background = '#0E7C86';
     if(this.analiseEl) this.analiseEl.classList.remove('on');   // cena federada não é uma revisão
     if(this.marcaEl)   this.marcaEl.classList.remove('on');
+    // Item 9a: disciplinas que entraram com revisão anterior porque a mais nova não abre.
+    const av=(avisos||[]).filter(Boolean);
+    this.rev3dFaixa(av.length ? av.map(t=>esc(t)).join(' · ') : '', av.join('\n'), null);
     atualizarTaskbar();
     this.VIEW_FILES = {};
     this.VIEW_FRAG  = modelos;
@@ -4598,6 +4668,7 @@ class CdeWin {
     this.stage.style.display = fmt==='pdf' ? 'block' : 'none';
     this.dxfWrap.style.display = fmt==='dxf' ? 'block' : 'none';
     this.bimWrap.style.display = fmt==='bim' ? 'block' : 'none';
+    if(this.rev3dEl) this.rev3dEl.style.display = fmt==='bim' ? '' : 'none';   // aviso de revisão é do 3D
     if(fmt==='pdf')      await this.carregarPdf(this.VIEW_FILES.pdf.path, this.VIEW_FILES.pdf.provider);
     else if(fmt==='dxf') await this.carregarDxf(this.VIEW_FILES.dxf.path, this.VIEW_FILES.dxf.provider);
     else if(this.VIEW_FRAG && this.VIEW_FRAG.length) await this.carregarBim3D(this.VIEW_FRAG);
@@ -8045,7 +8116,7 @@ function loteRenomear(el){
   arqs.forEach(f=>{ if(!dest.arquivos.some(a=>a.name===f.name)) dest.arquivos.push(f); });
   avaliarLote();
 }
-function abrirReceber(){ LOTE=[]; const gn=$('guiaNome'); if(gn) gn.innerHTML=guiaNomeHtml(); convRecarregar(); $('prevWrap').style.display='none'; $('recMsg').textContent=''; $('progwrap').style.display='none'; $('btnConfirmar').disabled=true; $('ov').classList.add('on'); }
+function abrirReceber(){ LOTE_RECUSA=''; LOTE=[]; const gn=$('guiaNome'); if(gn) gn.innerHTML=guiaNomeHtml(); convRecarregar(); $('prevWrap').style.display='none'; $('recMsg').textContent=''; $('progwrap').style.display='none'; $('btnConfirmar').disabled=true; $('ov').classList.add('on'); }
 // item 61: (1) o "clique fora" só vale se o mouse desceu E subiu no fundo — selecionar texto
 // numa descrição e soltar fora do modal disparava click no #ov e fechava tudo; (2) com arquivos
 // no lote, fechar pede confirmação (X, Cancelar, fundo, Esc). Envio concluído passa forcar=true.
@@ -8069,7 +8140,15 @@ async function addFiles(fileList){
   if(window.AuriaValida){
     $('recMsg').textContent='Conferindo '+files.length+' arquivo(s)…';
     const v=await AuriaValida.checarVarios(files,'cde'); files=v.ok;
-    $('recMsg').textContent = v.ruins.length ? '⚠ '+v.ruins.length+' arquivo(s) recusado(s):\n'+AuriaValida.resumoRuins(v.ruins) : '';
+    // item 9f: IFC igual a um já enviado (o hash fica no arquivo e vai junto no registro)
+    if(AuriaValida.ifcRepetidos && files.some(f=>/\.ifc$/i.test(f.name))){
+      $('recMsg').textContent='Comparando os IFC com os já enviados…';
+      const r=await AuriaValida.ifcRepetidos(files, async hs=>{ const q=await sb.rpc('cde_arquivos_por_hash',{ p_emp:EMP_ID, p_hashes:hs }); if(q.error) throw q.error; return q.data; });
+      files=r.ok; v.ruins.push(...r.ruins);
+    }
+    // Fica guardada: avaliarLote() reescreve a mensagem e apagava os recusados quando sobrava algum arquivo bom.
+    LOTE_RECUSA = v.ruins.length ? '⚠ '+v.ruins.length+' arquivo(s) recusado(s):\n'+AuriaValida.resumoRuins(v.ruins) : '';
+    $('recMsg').textContent = LOTE_RECUSA;
     if(!files.length){ avaliarLote(); return; }
   }
   const grupos={}; LOTE.forEach(g=>grupos[g.base]=g);
@@ -8080,7 +8159,8 @@ async function addFiles(fileList){
   }
   avaliarLote();
 }
-function limparLote(){ LOTE=[]; $('prevWrap').style.display='none'; $('btnConfirmar').disabled=true; $('recMsg').textContent=''; }
+let LOTE_RECUSA='';
+function limparLote(){ LOTE_RECUSA=''; LOTE=[]; $('prevWrap').style.display='none'; $('btnConfirmar').disabled=true; $('recMsg').textContent=''; }
 function acaoDoGrupo(g){
   if(!g.parse.ok) return {tipo:'err',txt:'Código fora do padrão'};
   const doc=DOCS.find(d=>d.codigo===g.parse.codigoDoc);
@@ -8143,9 +8223,10 @@ function loteConfirmavel(){
   return true;
 }
 function loteFaltaMsg(){
-  if(LOTE.some(g=>g.acao&&g.acao.tipo==='novo'&&!(g.titulo||'').trim())) return 'Preencha o título dos documentos novos para confirmar.';
-  if(LOTE.some(g=>g.acao&&g.acao.tipo==='rev'&&!(g.motivo||'').trim()))  return 'Descreva o que mudou em cada nova revisão para confirmar.';
-  return '';
+  const r=LOTE_RECUSA?('\n'+LOTE_RECUSA):'';
+  if(LOTE.some(g=>g.acao&&g.acao.tipo==='novo'&&!(g.titulo||'').trim())) return 'Preencha o título dos documentos novos para confirmar.'+r;
+  if(LOTE.some(g=>g.acao&&g.acao.tipo==='rev'&&!(g.motivo||'').trim()))  return 'Descreva o que mudou em cada nova revisão para confirmar.'+r;
+  return LOTE_RECUSA;
 }
 function loteMotInput(el){
   const g=LOTE.find(x=>x.base===el.dataset.mot); if(g) g.motivo=el.value;
@@ -8286,7 +8367,7 @@ async function confirmarLote(){
         if(await _cdeArqExiste(revId, f.name)) continue;
         const el=((f.name.match(/\.([^.]+)$/)||[])[1]||'').toLowerCase();
         const ehPdf = el==='pdf' && !temPdf; if(el==='pdf') temPdf=true;
-        const hash=(f.size<10*1024*1024?await sha256(f):null);
+        const hash=f._sha256||((f.size<10*1024*1024||/\.ifc$/i.test(f.name))?await sha256(f):null);   // IFC: sempre (item 9f)
         await _comTentativas(async()=>{ const { error:ea } = await sb.from('cde_arquivo_auria').insert({
           revisao_id:revId, nome:f.name, extensao:el, tamanho_bytes:f.size,
           sha256:hash, storage_path:path,
@@ -8347,7 +8428,7 @@ async function renderDetalhe(){
     const devIds=(d.revs||[]).filter(r=>r.status==='DEVOLVIDO').map(r=>r.id);
     if(devIds.length && !SEM_ESCRITA){ const rr=await sb.rpc('cde_revs_removiveis',{ p_revs:devIds }); removiveis=new Set(rr.data||[]); }
     const [ra, re] = await Promise.all([
-      sb.from('cde_arquivo_auria').select('id,revisao_id,nome,extensao,tamanho_bytes,storage_path,storage_provider,eh_principal,removido_em').in('revisao_id',revIds),
+      sb.from('cde_arquivo_auria').select('id,revisao_id,nome,extensao,tamanho_bytes,storage_path,storage_provider,eh_principal,removido_em,frag_status').in('revisao_id',revIds),
       sb.from('cde_evento_auria').select('revisao_id,acao,de_status,para_status,usuario_nome,nota,quando').in('revisao_id',revIds).order('quando',{ascending:false}).limit(40)
     ]);
     arqs=ra.data||[]; evs=re.data||[];
@@ -8384,8 +8465,17 @@ async function renderDetalhe(){
     // Revisão sem nenhum arquivo não tem o que reabrir: o reenvio é por revisão nova.
     const semArq=files.length>0&&files.every(a=>a.removido_em);
     const trans=semArq?[]:(TRANSICOES[r.status]||[]); const podeAgir=!SEM_ESCRITA&&idx===0&&r.status!=='SUBSTITUIDO';
+    // Item 9c (2026-12-17): liberar exige o 3D de todo IFC da revisão pronto — o banco recusa
+    // (trg_cde_rev_guard_3d); aqui o botão já vem apagado e diz por quê.
+    const ifcSem3d=files.find(a=>!a.removido_em && (a.extensao||'').toLowerCase()==='ifc' && a.frag_status!=='pronto');
+    const LIBERA=['A1','B1','AS_BUILT'];
+    const travaTxt = ifcSem3d ? ('O 3D desta revisão não está pronto ('
+      + ({erro:'a conversão falhou', processando:'ainda convertendo', pendente:'aguardando o conversor'}[ifcSem3d.frag_status]||'não convertido')
+      + '). Ela só pode ser liberada depois que o modelo abrir.') : '';
+    const temLibera = trans.some(([to])=>LIBERA.includes(to));
     const remover=removiveis.has(r.id)?`<button class="btn sec sm" style="border-color:#A32D2D;color:#A32D2D" onclick="removerArquivosRev('${r.id}')">Remover arquivos (defeito)</button>`:'';
-    const acts=(podeAgir&&trans.length)||remover?`<div class="rev-acts">${podeAgir&&trans.length?`<span class="lbl">Mover para:</span>${trans.map(([to,label])=>`<button class="btn sm" style="background:${STMAP[to]?STMAP[to].cor:'var(--navy)'};color:#fff" onclick="mudarStatus('${r.id}','${to}')">${esc(label)}</button>`).join('')}`:''}${remover}</div>`:'';
+    const acts=(podeAgir&&trans.length)||remover?`<div class="rev-acts">${podeAgir&&trans.length?`<span class="lbl">Mover para:</span>${trans.map(([to,label])=>{ const trava=ifcSem3d&&LIBERA.includes(to);
+      return `<button class="btn sm" style="background:${STMAP[to]?STMAP[to].cor:'var(--navy)'};color:#fff${trava?';opacity:.45;cursor:not-allowed':''}" ${trava?`disabled title="${esc(travaTxt)}"`:`onclick="mudarStatus('${r.id}','${to}')"`}>${esc(label)}</button>`; }).join('')}`:''}${remover}${podeAgir&&temLibera&&ifcSem3d?`<div class="rev-trava">${esc(travaTxt)}</div>`:''}</div>`:'';
     return `<div class="rev-item"><div class="rev-top"><span class="rv">${esc(r.revisao)}</span><span class="st" style="background:${s.cor}">${esc(s.rotulo)}</span><span class="dt">recebida ${fmtData(r.recebido_em)}</span></div>${r.motivo?`<div class="rev-motivo">✎ <b>O que mudou:</b> ${esc(r.motivo)}</div>`:''}${r.ressalvas?`<div class="ressalva">⚠ Ressalvas: ${esc(r.ressalvas)}</div>`:''}<div class="rev-files">${filesHtml}</div>${acts}</div>`;
   }).join('') || '<div style="padding:14px;color:var(--mut)">Sem revisões.</div>';
 
@@ -8621,7 +8711,7 @@ boot();
 <script src="auria_andares.js?v=3"></script>
 <script src="auria_itcopia.js"></script>
 <script src="auria_cde_normas.js"></script>
-<script src="auria_valida.js"></script>
+<script src="auria_valida.js?v=2026-12-17"></script>
 <script src="auria_ajuda.js"></script>
 <script src="auria_logo_trim.js"></script>
 <script src="auria_sair.js"></script>

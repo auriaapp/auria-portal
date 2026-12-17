@@ -2458,7 +2458,15 @@ async function cdeAddFiles(fileList){
   let files=Array.prototype.slice.call(fileList||[]); if(!files.length) return;
   if(window.AuriaValida){   // item 32: só entra o que passa na validação de conteúdo
     const v=await AuriaValida.checarVarios(files,'cde'); files=v.ok;
-    const m=cdeEl('cde-msg'); if(m) m.textContent = v.ruins.length ? '⚠ Recusado(s): '+v.ruins.map(function(x){ return x.file.name+' — '+x.motivo; }).join(' | ') : '';
+    // item 9f do CDE: IFC igual a um já enviado no empreendimento (o hash vai junto no registro)
+    if(AuriaValida.ifcRepetidos && CDE_CUR && files.some(function(f){ return /\.ifc$/i.test(f.name); })){
+      const m0=cdeEl('cde-msg'); if(m0) m0.textContent='Comparando os IFC com os já enviados…';
+      const r=await AuriaValida.ifcRepetidos(files, async function(hs){ const q=await sb.rpc('cde_arquivos_por_hash',{ p_emp:CDE_CUR.id, p_hashes:hs }); if(q.error) throw q.error; return q.data; });
+      files=r.ok; v.ruins=v.ruins.concat(r.ruins);
+    }
+    // Fica guardada: cdeAvaliar() reescreve a mensagem e apagava os recusados quando sobrava algum arquivo bom.
+    CDE_RECUSA = v.ruins.length ? '⚠ Recusado(s): '+v.ruins.map(function(x){ return x.file.name+' — '+x.motivo; }).join(' | ') : '';
+    const m=cdeEl('cde-msg'); if(m) m.textContent = CDE_RECUSA;
     if(!files.length) return;
   }
   const grupos={}; CDE_LOTE.forEach(function(g){ grupos[g.base]=g; });
@@ -2489,7 +2497,8 @@ function cdeRenomear(el){
   arqs.forEach(function(f){ if(!dest.arquivos.some(function(a){ return a.name===f.name; })) dest.arquivos.push(f); });
   cdeAvaliar();
 }
-function cdeLimpar(){ CDE_LOTE=[]; cdeEl('cde-prev').style.display='none'; cdeEl('cde-btn-enviar').disabled=true; cdeEl('cde-msg').textContent=''; }
+let CDE_RECUSA='';
+function cdeLimpar(){ CDE_RECUSA=''; CDE_LOTE=[]; cdeEl('cde-prev').style.display='none'; cdeEl('cde-btn-enviar').disabled=true; cdeEl('cde-msg').textContent=''; }
 function cdeAvaliar(){
   const validos=CDE_LOTE.filter(function(g){ g.acao=cdeAcaoDoGrupo(g); return g.acao.tipo==='novo'||g.acao.tipo==='rev'; });
   cdeEl('cde-prev-resumo').textContent=CDE_LOTE.length+' documento(s) · '+validos.length+' a enviar';
@@ -2521,9 +2530,10 @@ function cdeLoteConfirmavel(){
   return true;
 }
 function cdeLoteMsg(){
-  if(CDE_LOTE.some(function(g){ return g.acao&&g.acao.tipo==='novo'&&!(g.titulo||'').trim(); })) return 'Preencha o título dos documentos novos para enviar.';
-  if(CDE_LOTE.some(function(g){ return cdePavFaltando(g); })) return 'Selecione o pavimento (ou "Não se aplica") dos documentos novos.';
-  return '';
+  const r=CDE_RECUSA?(' · '+CDE_RECUSA):'';
+  if(CDE_LOTE.some(function(g){ return g.acao&&g.acao.tipo==='novo'&&!(g.titulo||'').trim(); })) return 'Preencha o título dos documentos novos para enviar.'+r;
+  if(CDE_LOTE.some(function(g){ return cdePavFaltando(g); })) return 'Selecione o pavimento (ou "Não se aplica") dos documentos novos.'+r;
+  return CDE_RECUSA;
 }
 function cdeLoteTitInput(el){
   const g=CDE_LOTE.find(function(x){ return x.base===el.dataset.base; }); if(g) g.titulo=el.value;
@@ -2651,7 +2661,7 @@ async function cdeConfirmar(){
         const jaTem=await sb.from('cde_arquivo_auria').select('id').eq('revisao_id',rev.id).eq('nome',f.name).limit(1);
         if(jaTem.data&&jaTem.data.length) continue;
         const ext=((f.name.match(/\.([^.]+)$/)||[])[1]||'').toLowerCase();
-        const hash=(f.size<10*1024*1024?await cdeSha256(f):null);
+        const hash=f._sha256||((f.size<10*1024*1024||ext==='ifc')?await cdeSha256(f):null);   // IFC: sempre (item 9f do CDE)
         await cdeComTentativas(async function(){ const r=await sb.from('cde_arquivo_auria').insert({
           revisao_id:rev.id, nome:f.name, extensao:ext, tamanho_bytes:f.size,
           sha256:hash, storage_path:path,
@@ -3067,7 +3077,7 @@ function auriaPingAcesso(){
   pjCarregarForn(); // nome + logo da empresa do projetista (independe de ter disciplina atribuída)
 })();
 </script>
-<script src="auria_valida.js"></script>
+<script src="auria_valida.js?v=2026-12-17"></script>
 <script src="auria_sair.js"></script>
 <script src="auria_ajuda.js"></script>
 <script src="auria_logo_trim.js"></script>

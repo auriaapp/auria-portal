@@ -90,6 +90,12 @@
       const head=await lerBytes(file, 0, 8192);
       const exe=executavel(head); if(exe) return {ok:false, motivo:'O conteúdo é um '+exe+' renomeado como .'+e+'.'};
       if(!assinaturaOk(e, head)) return {ok:false, motivo:'O conteúdo não corresponde a um .'+e+' válido (arquivo corrompido ou renomeado).'};
+      // IFC cortado (exportação ou cópia interrompida): todo arquivo STEP fecha com
+      // END-ISO-10303-21; sem ele o conversor falha minutos depois (item 9f do CDE, 2026-12-17).
+      if(e==='ifc'){
+        const cauda=ascii(await lerBytes(file, file.size-4096, file.size));
+        if(!/END-ISO-10303-21/.test(cauda)) return {ok:false, motivo:'Arquivo incompleto: o IFC termina no meio (falta o fechamento END-ISO-10303-21). A exportação ou a cópia foi interrompida: exporte de novo.'};
+      }
       if(e==='pdf'){ const at=await pdfAtivo(file); if(at.length) return {ok:false, motivo:'PDF com conteúdo ativo ('+at.join(', ')+'). Peça uma exportação sem scripts/anexos.', ativo:at}; }
       return {ok:true, ext:e};
     }catch(err){ return {ok:false, motivo:'Não foi possível ler o arquivo ('+((err&&err.message)||err)+').'}; }
@@ -97,6 +103,32 @@
   async function checarVarios(files, contexto){
     const ok=[], ruins=[];
     for(const f of [...files]){ const r=await checar(f, contexto); if(r.ok) ok.push(f); else ruins.push({file:f, motivo:r.motivo}); }
+    return {ok, ruins};
+  }
+  // IFC idêntico a um já enviado no empreendimento (item 9f do CDE, 2026-12-17: EST-AP R03
+  // era o mesmo arquivo da EST-EP R03). O hash fica em file._sha256 para o envio gravar.
+  // consulta(hashes) → [{sha256,codigo,revisao,recebido_em}] (RPC cde_arquivos_por_hash).
+  // Sem resposta do banco não barra: a conferência é uma ajuda, não um portão.
+  async function sha256(file){
+    try{ const h=await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+      return [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join(''); }catch(e){ return null; }
+  }
+  async function ifcRepetidos(files, consulta){
+    files=[...files];
+    const ifcs=files.filter(f=>ext(f.name)==='ifc' && f.size<=1536*1048576);
+    for(const f of ifcs) if(!f._sha256) f._sha256=await sha256(f);
+    const hs=[...new Set(ifcs.map(f=>f._sha256).filter(Boolean))];
+    if(!hs.length) return {ok:files, ruins:[]};
+    let achados=[]; try{ achados=(await consulta(hs))||[]; }catch(e){ console.warn('[valida] repetidos:', e&&e.message||e); }
+    const por={}; achados.forEach(a=>{ if(a && a.sha256 && !por[a.sha256]) por[a.sha256]=a; });
+    const ok=[], ruins=[], vistos={};
+    for(const f of files){
+      const h=ext(f.name)==='ifc' ? f._sha256 : null, a=h && por[h];
+      if(a){ ruins.push({file:f, motivo:'Igual a um modelo já enviado: conteúdo idêntico ao de '+a.codigo+' '+a.revisao
+        +(a.recebido_em?(', enviado em '+new Date(a.recebido_em).toLocaleDateString('pt-BR')):'')+'. Nada mudou no modelo.'}); continue; }
+      if(h){ if(vistos[h]){ ruins.push({file:f, motivo:'Conteúdo idêntico ao de '+vistos[h]+', neste mesmo envio.'}); continue; } vistos[h]=f.name; }
+      ok.push(f);
+    }
     return {ok, ruins};
   }
   function resumoRuins(ruins){ return ruins.map(x=>'• '+x.file.name+' — '+x.motivo).join('\n'); }
@@ -113,5 +145,5 @@
       return d.ok ? {ok:true} : {ok:false, motivo:d.motivo||'Arquivo recusado pelo servidor.', apagado:!!d.apagado};
     }catch(e){ console.warn('[valida] servidor exceção:', e&&e.message||e); return {ok:true, semServidor:true}; }
   }
-  window.AuriaValida={ checar, checarVarios, resumoRuins, verificarServidor, CONTEXTOS };
+  window.AuriaValida={ checar, checarVarios, ifcRepetidos, sha256, resumoRuins, verificarServidor, CONTEXTOS };
 })();
