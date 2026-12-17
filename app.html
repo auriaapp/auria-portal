@@ -2542,23 +2542,31 @@ async function boot(){
   if(!session){ location.replace(EMBED ? './' : './?next='+encodeURIComponent('app.html'+location.search+location.hash)); return; }
   let perfil=null;
   try{
-    const { data }=await sb.from('usuarios_auria').select('nome,email,role').eq('id',session.user.id).maybeSingle();
+    const { data }=await sb.from('usuarios_auria').select('nome,email,role,empresa_id').eq('id',session.user.id).maybeSingle();
     perfil=data;
   }catch(e){}
   // Link do App vindo do App Obra (BCF/Excel) aberto por quem é da obra:
   // leva para o App Obra com o mesmo contexto, em vez de cair no login.
   if(perfil && perfil.role==='obra'){ location.replace('app_obra.html'+location.search); return; }
   if(perfil && perfil.role==='projetista') APP_PJ=true;
+  // Gestão entra só para consultar e medir: o dono da análise é o coordenador.
+  // Todo empreendimento da empresa abre como visualizador (APP_RO).
+  else if(perfil && perfil.role==='gerente') APP_GER=true;
   else if(!perfil || perfil.role!=='analista'){ location.replace('./'); return; }
   USER={ id:session.user.id, nome:perfil.nome||session.user.email, email:session.user.email };
   $('uName').textContent=USER.nome; $('uEmail').textContent=USER.email;
   if(APP_PJ) pjModoLigar();
-  if(!EMBED) window.__ajudaCfg={ sb, papel:(APP_PJ?'projetista':'analista'), pagina:'Auria App', lado:'right', encosta:'#sideRight', /* item 102: como no CDE — à direita, encostado na coluna que recolhe */ contexto:()=>({ empreendimento: EMP ? ((EMP.codigo?EMP.codigo+' · ':'')+EMP.nome) : '' }) }; if(window.AuriaAjuda && window.__ajudaCfg) AuriaAjuda.init(window.__ajudaCfg);   // item 52 (o script carrega no fim do body; se ainda não carregou, ele lê __ajudaCfg)
+  if(APP_GER){ document.body.classList.add('app-ger'); const bp=document.querySelector('.hdSeg button[onclick^="voltarPortal"]'); if(bp) bp.title='Painel da Gestão'; const rb=$('roBanner'); if(rb){ rb.textContent='👁 Gestão · só consulta'; rb.title='Gestão no App: consulta pranchas, modelos, análises e apontamentos e mede com a trena; não cria nem altera nada (a análise é do coordenador).'; } }
+  if(!EMBED) window.__ajudaCfg={ sb, papel:(APP_PJ?'projetista':APP_GER?'gerente':'analista'), pagina:'Auria App', lado:'right', encosta:'#sideRight', /* item 102: como no CDE — à direita, encostado na coluna que recolhe */ contexto:()=>({ empreendimento: EMP ? ((EMP.codigo?EMP.codigo+' · ':'')+EMP.nome) : '' }) }; if(window.AuriaAjuda && window.__ajudaCfg) AuriaAjuda.init(window.__ajudaCfg);   // item 52 (o script carrega no fim do body; se ainda não carregou, ele lê __ajudaCfg)
 
   // Empreendimentos atribuídos (mesmo embed do painel do analista)
   try{
     if(APP_PJ){
       const { data }=await sb.from('empreendimentos_auria').select('*').order('nome');
+      EMPS=(data||[]).filter(e=>e&&!e.deleted_at);
+      EMP_PAPEL={}; EMPS.forEach(e=>{ EMP_PAPEL[e.id]='visualizador'; });
+    } else if(APP_GER){
+      const { data }=await sb.from('empreendimentos_auria').select('*').eq('empresa_id',perfil.empresa_id).order('nome');
       EMPS=(data||[]).filter(e=>e&&!e.deleted_at);
       EMP_PAPEL={}; EMPS.forEach(e=>{ EMP_PAPEL[e.id]='visualizador'; });
     } else {
@@ -2659,7 +2667,7 @@ function ronDocDe(id){ return (RON&&RON.eu&&!RON.eu.condutor&&RON.docs||[]).find
 // Lista FECHADA: nas barras de ferramentas só fica o que está em PJ_FERR; botão
 // novo nasce escondido para o projetista. Quem barra dado de verdade é o banco.
 // Para liberar uma ferramenta nova, acrescente a função dela em PJ_FERR.
-var APP_PJ=false, PJ_MARCAS={}, PJ_FILT='todos';
+var APP_PJ=false, APP_GER=false, PJ_MARCAS={}, PJ_FILT='todos';
 const PJ_FERR=new Set(['zoomStep','fitPage','mudarPagina','toggleVerPins','toggleCota','rvDividir','rvImaToggle','split2dToggle','f3dSplitToggle','f3dModo','abrirSeletorCDE',
   'bimFloorsToggle','f3dEnquadrar','f3dTool','f3dMedirModo','f3dMedirLupa','f3dCotasToggle','f3dMedirLimpar','f3dHachuraToggle','f3dXrayToggle','f3dXraySetProf','f3dCfgToggle','f3dResetCfg','f3dSetFundo',
   'f3dCorteInverter','f3dCorteRemover','f3dBarraRecolher','toggleSideRight','ativarApontar','ativarNota','rvJanFecharDe','rvJanFechar']);
@@ -3015,7 +3023,7 @@ function pjPrazoRecusar(i){
 }
 function pjSelo(a){ if(!APP_PJ) return ''; const m=PJ_MARCAS[a.id]||'';
   return m==='voce' ? '<span class="pj-selo">VOCÊ</span>' : m.indexOf('disc:')===0 ? `<span class="pj-selo">${esc(m.slice(5))} MARCADA</span>` : ''; }
-function roAviso(){ alert('Você é visualizador neste empreendimento: pode consultar, mas não criar nem alterar apontamentos.'); }
+function roAviso(){ if(APP_GER){ alert('Na gestão o App é só de consulta: dá para abrir pranchas e análises e medir com a trena, mas não criar nem alterar apontamentos ou análises — quem faz isso é o coordenador.'); return; } alert('Você é visualizador neste empreendimento: pode consultar, mas não criar nem alterar apontamentos.'); }
 function trocarEmp(){
   EMP = EMPS.find(e=>e.id===$('selEmp').value)||null;
   try{ if(IC_TELA) icFechar(); IC=null; IC_CONJ=[]; }catch(_){}   // item 152
@@ -5914,6 +5922,7 @@ function _trenaHerdada(){ return !!(TRENA.m_por_pt && TRENA._her && _trenaNPg()>
 let _saveTrenaTimer=null;
 function salvarTrena(){
   if(!(EMP&&PRANCHA)) return;
+  if(APP_RO) return;   // consulta (visualizador/gestão): calibrar e medir valem só nesta tela
   clearTimeout(_saveTrenaTimer);
   _saveTrenaTimer=setTimeout(async()=>{
     try{ await sb.from('camadas_estado_auria').upsert({
@@ -13198,6 +13207,11 @@ function irCDE(){
 }
 function voltarPortal(){
   if(APP_PJ){ location.href='projetista.html'; return; }
+  if(APP_GER){   // gestão: volta ao próprio painel (fecha a aba se foi ele que abriu o App)
+    var og=null; try{ og=window.opener && !window.opener.closed ? window.opener.location.pathname : null; }catch(_){}
+    if(og && /auria_gerencia/.test(og)){ try{ window.opener.focus(); }catch(_){} window.close(); return; }
+    location.href='auria_gerencia.html'; return;
+  }
   // Só fecha a janela se quem abriu o App foi o próprio painel; aberto pelo CDE,
   // fechar devolvia ao CDE em vez do painel.
   var op=null; try{ op=window.opener && !window.opener.closed ? window.opener.location.pathname : null; }catch(_){}
@@ -15636,7 +15650,7 @@ async function mkGravar(m){
     (ap.drawings_json=ap.drawings_json||[]).push(mkParaDesenho(m)); mkRender(); return; }
   delete m._an; mkUndoPush({k:'add',ref:m});
   m.autor_nome=m.autor_nome||(USER&&USER.nome)||'';
-  if(!ANALISE_ATUAL){ m._local=true; m.id=m.id||('tmp'+(++MK_SEQ)); if(!MARCS.includes(m)) MARCS.push(m); mkRender(); return; }
+  if(!ANALISE_ATUAL || APP_GER){ m._local=true; m.id=m.id||('tmp'+(++MK_SEQ)); if(!MARCS.includes(m)) MARCS.push(m); mkRender(); return; }   // gestão: só na tela
   // Entra na lista NA HORA (o nº do próximo balão já conta com ela); troca pela gravada depois.
   m.id=m.id||('tmp'+(++MK_SEQ)); if(!MARCS.includes(m)) MARCS.push(m); mkRender();
   const row={ analise_id:ANALISE_ATUAL, empreendimento_id:EMP.id, prancha_id:m.prancha_id, cde_documento_id:m.cde_documento_id||null,
@@ -15663,7 +15677,7 @@ async function mkAtualizar(m, dados, antes){
 async function mkApagar(id){
   if(String(id).startsWith('ad:')){ if(!APT_EDIT) return; const i=+String(id).slice(3); if(!(i>=0&&i<(APT_EDIT.drawings_json||[]).length)) return;
     mkUndoPush({k:'apt',antes:JSON.stringify(APT_EDIT.drawings_json),apt:APT_EDIT}); APT_EDIT.drawings_json.splice(i,1); MK_SELS.clear(); MK_SEL=null; mkRender(); return; }
-  const m=MARCS.find(x=>x.id===id); if(!m||!mkPode()) return;
+  const m=MARCS.find(x=>x.id===id); if(!m||!(mkPode()||_mkGestMinha(m))) return;
   if(ronConv() && m.autor && m.autor!==USER.id){ rvAviso('Só quem fez a marcação apaga.'); return; }
   mkUndoPush({k:'del',copia:{ tipo:m.tipo, dados:JSON.parse(JSON.stringify(m.dados||{})), numero:m.numero||null, pg:m.pg, prancha_id:m.prancha_id, cde_documento_id:m.cde_documento_id, cde_revisao_id:m.cde_revisao_id }});
   MARCS=MARCS.filter(x=>x!==m); MK_SELS.delete(id); if(MK_SEL===id) MK_SEL=null; mkRender();
@@ -15736,7 +15750,15 @@ function _mkPonta(A,B,tipo,w,c){ const an=Math.atan2(B.y-A.y,B.x-A.x), hl=Math.m
 let MK_ALVO_K='';
 function mkPodeApt(){ return !!APT_EDIT && !APP_RO && !(typeof MK_FIXO!=='undefined'&&MK_FIXO) && (!APP_PJ || APT_EDIT._novo || APT_EDIT.criado_por_id===USER.id); }
 function mkAlvo(){ return mkPodeApt() ? 'apt' : 'an'; }
-function mkPodeAqui(){ return mkAlvo()==='apt' ? true : mkPode(); }
+function mkPodeAqui(){ return mkAlvo()==='apt' ? true : (mkPode() || _mkGestMed()); }
+// Gestão no App: mede só NA TELA (nada grava; some ao fechar ou trocar de análise).
+// Libera a ferramenta de medir e mexer nas medidas que ela mesma fez agora (locais).
+function _mkGestMed(){
+  if(!APP_GER || ronConv()) return false;
+  if(MK_TOOL==='medir') return true;
+  const s=mkSelObjs(); return MK_TOOL==='sel' && s.length>0 && s.every(_mkGestMinha);
+}
+function _mkGestMinha(m){ return !!(APP_GER && m && m._local && MED_TIPOS.includes(m.tipo)); }
 function mkSelecionavel(m){ if(ronConv() && m && m._ad==null && m.autor && m.autor!==USER.id) return false; return (mkAlvo()==='apt') === (m && m._ad!=null); }
 const _MK_DE_ANTIGO={ arrow:'seta', line:'linha', rect:'retangulo', ellipse:'elipse', polygon:'poligono', free:'livre' };
 // Desenho do apontamento (antigo ou t:'mk') → objeto com a mesma cara de uma marcação
@@ -16161,7 +16183,7 @@ function mkToggle(on){
   else { MK_TOOL='sel'; _mk=null; _mkCh=null; mkSel(null); mkFlyFechar(); }
   mkHint(); mkRender(); $('stage').classList.toggle('modo-pin', MK_ON && MK_TOOL!=='sel');
 }
-function mkFerr(k){ if(k==='desfazer'){ mkDesfazerUlt(); return; } _mkGhost=null; mkFlyFechar(); if(k!=='sel' && !mkPodeAqui()) return; MK_TOOL=k; _mk=null; _mkCh=null; _mkPoly=null; if(k!=='sel') mkSel(null);
+function mkFerr(k){ if(k==='desfazer'){ mkDesfazerUlt(); return; } _mkGhost=null; mkFlyFechar(); if(k!=='sel' && !(mkAlvo()==='apt' || mkPode() || (k==='medir' && APP_GER && !ronConv()))) return; /* vale a ferramenta PEDIDA (k), não a ativa */ MK_TOOL=k; _mk=null; _mkCh=null; _mkPoly=null; if(k!=='sel') mkSel(null);
   $('stage').classList.toggle('modo-pin', MK_TOOL!=='sel'); mkHint(); mkRender(); }
 function mkCor(c){ MK_COR=c; mkRegua(); }
 function mkTam(t){ MK_TAM=t; mkRegua(); }
@@ -16179,7 +16201,7 @@ function mkHint(){ const h=$('modoHint'); if(!h) return;
     nivel:'Nível: clique no ponto e digite o valor (com um nível de referência na prancha, ele sugere pelo desnível)', corte:'Corte: arraste de uma ponta à outra · depois o painel inverte as setas',
     vista:'Vista: clique onde fica o símbolo · o painel gira a seta', eixo:'Eixo: arraste da bolha até o fim do eixo', detalhe:'Chamada de detalhe: arraste da região até onde fica o círculo',
     norte:'Norte: clique onde fica · o painel gira', revisao:'Revisão: clique para pôr o triângulo' };
-  h.textContent=MK_ON ? (t[MK_TOOL]||'')+(mkAlvo()==='apt'?' · desenhando no apontamento '+(APT_EDIT._novo?'novo':APT_EDIT.id):(ANALISE_ATUAL?'':' · análise ainda não salva: as marcações vão junto no 💾 Salvar')) : ''; }
+  h.textContent=MK_ON ? (t[MK_TOOL]||'')+(mkAlvo()==='apt'?' · desenhando no apontamento '+(APT_EDIT._novo?'novo':APT_EDIT.id):APP_GER?' · gestão: a medida fica só nesta tela (não grava)':(ANALISE_ATUAL?'':' · análise ainda não salva: as marcações vão junto no 💾 Salvar')) : ''; }
 
 function mkDuplicar(){
   if(!mkPodeAqui()) return; const sel=mkSelObjs().filter(m=>m.tipo!=='rastro'); if(!sel.length) return; const grp=mkUndoAbre();
@@ -16258,7 +16280,7 @@ function _mkImgGrips(m,P,F){ const d=m.dados, A=P(d.a), B=P(d.b), x0=Math.min(A.
 function _mkZ(m){ const z=m&&m.dados&&m.dados.z; return z!=null&&!isNaN(+z)?+z:0; }
 function _mkOrdenadas(){ return MARCS.filter(mkVisivel).map((m,i)=>[m,i]).sort((x,y)=>_mkZ(x[0])-_mkZ(y[0])||x[1]-y[1]).map(x=>x[0]); }
 function mkOrdem(id,k){
-  const m=MARCS.find(x=>x.id===id); if(!m||!mkPode()) return;
+  const m=MARCS.find(x=>x.id===id); if(!m||!(mkPode()||_mkGestMinha(m))) return;
   const L=_mkOrdenadas(), i=L.indexOf(m); if(i<0) return; L.splice(i,1);
   const j=k==='topo'?L.length:k==='fundo'?0:k==='frente'?Math.min(L.length,i+1):Math.max(0,i-1); L.splice(j,0,m);
   const grp=mkUndoAbre(); L.forEach((x,ix)=>{ if(_mkZ(x)!==ix || (x.dados||{}).z==null && x===m) mkAtualizar(x, Object.assign({},x.dados,{z:ix}), x.dados); }); mkUndoFecha(grp);
@@ -16401,7 +16423,7 @@ function mkInstalar(){
   st.addEventListener('contextmenu', e=>{   // item 181: botão direito num desenho = frente/trás (fora dele segue criando apontamento)
     if(!MK_ON || MK_TOOL!=='sel') return;
     const g=e.target.closest && e.target.closest('.mkG[data-mk]'); if(!g || !g.dataset.mk) return;
-    const m=MARCS.find(x=>x.id===g.dataset.mk); if(!m || !mkPode() || !mkSelecionavel(m)) return;
+    const m=MARCS.find(x=>x.id===g.dataset.mk); if(!m || !(mkPode()||_mkGestMinha(m)) || !mkSelecionavel(m)) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if(!MK_SELS.has(m.id)){ mkSel(m.id); mkRender(); }
     mkCtxDesenho(e,m);
@@ -16644,7 +16666,7 @@ function medPainelHtml(){
       return `<div class="medIt ${MK_SELS.has(m.id)?'on':''}" style="${L?'':'opacity:.55'}" onclick="mkIr('${esc(m.id)}')" title="${L?'Mostrar e editar na prancha':'Abra a prancha desta medida'}">`
         +(somavel?`<input type="checkbox" ${MED_SOMA.has(m.id)?'checked':''} title="Somar" onclick="event.stopPropagation();medSoma('${esc(m.id)}')">`:'<span style="width:13px"></span>')
         +`<span style="color:${cor};display:flex">${_mkIc(m.tipo==='cota'&&d.hv?'hv':m.tipo,15)}</span><span class="tx"><b>${esc(nm)}</b><small>${esc(m.autor_nome||'')}${m.criado_em?' · '+dt(m.criado_em):''}</small></span><span class="v">${esc(_medValor(m))}</span>`
-        +(pode?`<button class="x" title="Apagar" onclick="event.stopPropagation();mkApagar('${esc(m.id)}')">✕</button>`:'')+`</div>`; }).join('')
+        +((pode||_mkGestMinha(m))?`<button class="x" title="Apagar" onclick="event.stopPropagation();mkApagar('${esc(m.id)}')">✕</button>`:'')+`</div>`; }).join('')
     :'<div style="font-size:10.5px;color:var(--mut);padding:2px 0 4px">Nenhuma medida nesta análise.</div>';
   const cs=(TRENA.cotas||[]).map((c,i)=>({c,i,k:'c'})).filter(x=>_medVisivel(x.c)), as=(TRENA.areas||[]).map((c,i)=>({c,i,k:'a'})).filter(x=>_medVisivel(x.c));
   if(cs.length+as.length){ h+=`<div class="medSec">Da prancha (antigas)<i>${cs.length+as.length}</i></div>`
