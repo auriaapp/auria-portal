@@ -73,7 +73,7 @@ svg.ic{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.8;str
 .selo.az{color:var(--az);background:var(--az-c);border-color:#C3D5FB}
 .crit{color:var(--er);font-weight:800;font-size:11px;display:inline-flex;align-items:center;gap:3px}
 .av{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--navy2);color:#fff;font-size:9.5px;font-weight:700;margin-left:-4px;border:2px solid #fff;flex:none}
-.av.obra{background:#7C5A1E}.av.gestao{background:#475569}.av.setor{background:#0F766E}
+.av.obra{background:#7C5A1E}.av.gestao{background:#475569}.av.setor{background:#0F766E}.av.projetista{background:#5B4B8A}
 .vazio{color:var(--mut);text-align:center;padding:40px 10px;font-size:13px;line-height:1.5}
 .dt{flex:0 0 410px;background:#fff;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 .dth{padding:12px 14px;border-bottom:1px solid var(--line);background:var(--panel2)}
@@ -188,6 +188,7 @@ textarea.inp{min-height:84px;resize:vertical;line-height:1.45}
 .pc .rm{border:0;background:none;color:var(--mut);cursor:pointer;font-size:14px;line-height:1;padding:0 0 0 2px}
 .pc .resp{font-size:10px;font-weight:700;border:1px solid var(--line);border-radius:4px;padding:0 4px;cursor:pointer;color:var(--mut);background:#fff}
 .pc .resp.on{color:#7A4E00;border-color:var(--lar);background:var(--lar-c)}
+.pc .resp.int{color:var(--navy);border-color:var(--navy);background:#EEF2F7}
 .pc.d{padding:1px 8px}
 .addp{border:0;background:none;color:var(--mut);font-size:12px;cursor:pointer;padding:2px 4px}
 .addp:hover{color:var(--navy)}
@@ -505,10 +506,11 @@ const tagsDe=it=>(it.tags&&it.tags.length)?it.tags:(it.tipo?[it.tipo]:[]);
 const tagsHtml=l=>`<span class="tgs">${l.map(t=>{ const x=tagInfo(t); return `<span class="tg${x.ativa?'':' off'}"${x.ativa?'':' title="Tag desativada pela gestão"'}><span class="pt" style="background:${esc(x.cor)}"></span>${esc(x.nome)}</span>`; }).join('')}</span>`;
 function togTag(t){ const k=F.tags.indexOf(t); if(k<0) F.tags.push(t); else F.tags.splice(k,1); render(); }
 const ETAPA_NOME={LV:'Levantamento',EV:'Estudo de Viabilidade',EP:'Estudo Preliminar',AP:'Anteprojeto',PL:'Projeto Legal',PB:'Projeto Básico',PE:'Pré-executivo',EX:'Executivo',PX:'Projeto Executivo',DE:'Detalhamento',CO:'Compatibilização',AB:'As-Built',LB:'Liberado para obra',MA:'Manutenção'};
-const GRUPO_ROT={coordenacao:'coordenação',gestao:'gestão',obra:'obra',setor:'setor'};
+const GRUPO_ROT={coordenacao:'coordenação',gestao:'gestão',obra:'obra',setor:'setor',projetista:'projetista'};
 const SIT={aberto:['nt','Aberto'],realizado:['am','Realizado · aguardando baixa'],baixado:['ok','Baixado']};
 const QS=new URLSearchParams(location.search);
 let USER=null, ME=null, EMP=null, COORD=false, EQUIPE=false;
+let DISC_ROT={};
 let ITENS=[], MARC={}, PESSOAS=[], DISCS=[], FASE_DISC={}, SEL=null, COMS=[], APTS_INFO={}, DOCS_INFO={}, VINFO={}, KB_GER={};
 const F={sit:'abertos', disc:null, tags:[], etapa:null, pess:null, per:0, q:'', critTopo:true};
 
@@ -553,13 +555,17 @@ async function iniciar(){
     $('bNovo').style.display=COORD?'':'none';
     ligarMencao($('fTexto'),'form');
     if(EQUIPE){
-      const [pes, dis, docs]=await Promise.all([
+      const [pes, dis, docs, cv]=await Promise.all([
         sb.rpc('diario_pessoas',{p_emp:EMP.id}),
         sb.from('cde_emp_disciplina_auria').select('disciplina').eq('empreendimento_id',EMP.id),
-        sb.from('cde_documento_auria').select('disciplina,campos,criado_em').eq('empreendimento_id',EMP.id).eq('arquivado',false).order('criado_em',{ascending:false}).limit(1000)
+        sb.from('cde_documento_auria').select('disciplina,campos,criado_em').eq('empreendimento_id',EMP.id).eq('arquivado',false).order('criado_em',{ascending:false}).limit(1000),
+        sb.rpc('cde_convencao',{p_emp:EMP.id}).then(r=>r,()=>({data:null}))
       ]);
       PESSOAS=pes.data||[];
-      DISCS=[...new Set((dis.data||[]).map(d=>String(d.disciplina||'').toUpperCase()).filter(Boolean))].sort();
+      // disciplinas = padrão da construtora (domínio do campo disciplina da convenção) + as já usadas no CDE do empreendimento
+      const dConv=[]; (cv.data||[]).forEach(c=>(c.campos||[]).filter(f=>f&&f.mapeia==='disciplina').forEach(f=>(f.dominio||[]).forEach(d=>{
+        const v=String((d&&typeof d==='object')?(d.v||''):d).toUpperCase().trim(); if(v) dConv.push(v); if(v&&d&&typeof d==='object'&&d.rotulo) DISC_ROT[v]=d.rotulo; })));
+      DISCS=[...new Set([...dConv, ...(dis.data||[]).map(d=>String(d.disciplina||'').toUpperCase().trim())].filter(d=>d&&d!=='GER'))].sort();   // GER entra à parte
       (docs.data||[]).forEach(d=>{ const k=String(d.disciplina||'').toUpperCase(), f=d.campos&&d.campos.fase; if(k&&f&&!FASE_DISC[k]) FASE_DISC[k]=f; });
     }
     await carregarTags();
@@ -601,7 +607,7 @@ function passa(it, ign){
   if(F.etapa && it.etapa!==F.etapa) return false;
   if(F.pess==='meus' && !meuMarc(it)) return false;
   if(F.pess==='obra' && !(MARC[it.id]||[]).some(m=>m.grupo==='obra')) return false;
-  if(F.pess==='ciente' && !(MARC[it.id]||[]).some(m=>!m.ciente_em && !m.responsavel)) return false;
+  if(F.pess==='ciente' && !(MARC[it.id]||[]).some(m=>!m.ciente_em && !m.responsavel && !m.interno)) return false;
   if(F.pess==='prazo' && !atrasado(it)) return false;
   if(F.per && (Date.now()-new Date(it.criado_em).getTime())>F.per*864e5) return false;
   if(F.q){ const q=F.q.toLowerCase(); if(!(it.codigo+' '+it.titulo+' '+it.texto).toLowerCase().includes(q)) return false; }
@@ -777,7 +783,7 @@ function renderDet(){
     </div>
     ${it.texto?`<div class="texto">${realcar(it.texto)}</div>`:''}
     <div class="sec"><svg class="ic"><use href="#i-at"/></svg> Marcados</div>
-    ${ms.length?ms.map(m=>`<div class="pes">${av(m.nome,m.grupo)}<div>${esc(m.nome)}<div class="f">${esc(GRUPO_ROT[m.grupo]||m.grupo||'')}${m.funcao?' · '+esc(String(m.funcao).replace(/_/g,' ')):''}</div></div><span class="s">${m.responsavel?'<span class="selo az">responsável</span>':''}${m.ciente_em?`<span class="selo ok">ciente ${dataBr(m.ciente_em).slice(0,5)}</span>`:m.visto_em?'<span class="selo nt">viu, sem ciente</span>':'<span class="selo nt">não viu</span>'}</span></div>`).join(''):'<div style="color:var(--mut);font-size:12px">Ninguém marcado.</div>'}
+    ${ms.length?ms.map(m=>`<div class="pes">${av(m.nome,m.grupo)}<div>${esc(m.nome)}<div class="f">${esc(GRUPO_ROT[m.grupo]||m.grupo||'')}${m.funcao?' · '+esc(String(m.funcao).replace(/_/g,' ')):''}</div></div><span class="s">${m.responsavel?'<span class="selo az">responsável</span>':''}${m.interno?'<span class="selo nt" title="Citado no registro; não vê nem é avisado">interno</span>':m.ciente_em?`<span class="selo ok">ciente ${dataBr(m.ciente_em).slice(0,5)}</span>`:m.visto_em?'<span class="selo nt">viu, sem ciente</span>':'<span class="selo nt">não viu</span>'}</span></div>`).join(''):'<div style="color:var(--mut);font-size:12px">Ninguém marcado.</div>'}
     <div class="sec"><svg class="ic"><use href="#i-exp"/></svg> Vínculos e arquivos · clique para abrir</div>
     <div id="dVinc"></div>
     <div class="sec"><svg class="ic"><use href="#i-cm"/></svg> Comentários e histórico</div>
@@ -933,7 +939,7 @@ function abrirForm(id){
   const it=id?ITENS.find(i=>i.id===id):null;
   const disc0=F.disc&&F.disc!=='GER'?F.disc:null;
   FM={ id:it?it.id:null, tags:it?tagsDe(it).slice():[], discs:it?[...it.disciplinas]:(disc0?[disc0]:[]),
-       marc:it?(MARC[it.id]||[]).map(m=>({usuario_id:m.usuario_id,nome:m.nome,grupo:m.grupo,funcao:m.funcao,responsavel:m.responsavel})):[],
+       marc:it?(MARC[it.id]||[]).map(m=>({usuario_id:m.usuario_id,nome:m.nome,grupo:m.grupo,funcao:m.funcao,responsavel:m.responsavel,interno:!!m.interno})):[],
        vinc:it?JSON.parse(JSON.stringify(it.vinculos||[])):[], anexos:it?JSON.parse(JSON.stringify(it.anexos||[])):[], novos:[], etapaManual:!!it };
   FM.base=it?snapDe(it, MARC[it.id]||[]):null; FM.versao=it?it.atualizado_em:null; $('fAvVer').style.display='none';
   $('fT').textContent=it?'Editar registro':'Novo registro no diário';
@@ -965,12 +971,12 @@ function fmRender(){
     return `<span class="chip${on?' on':''}"${x.ativa?'':' title="Tag desativada pela gestão"'} onclick="fmTag('${esc(t)}')"><svg class="ck" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="pt" style="background:${esc(x.cor)}${x.ativa?'':';opacity:.45'}"></span>${esc(x.nome)}</span>`; }).join('');
   const livres=['GER',...DISCS].filter(d=>!FM.discs.includes(d));
   $('fDiscs').innerHTML=FM.discs.map((d,i)=>`<span class="pc d"><b class="disc" style="border:0;background:none;padding:0">${esc(d)}</b>${(FM.id&&i===0)?'':`<button class="rm" onclick="FM.discs.splice(${i},1);fmRender();sugerirEtapa()">×</button>`}</span>`).join('')
-    +(livres.length?`<select class="addp" onchange="if(this.value){FM.discs.push(this.value);fmRender();sugerirEtapa()}"><option value="">+ disciplina</option>${livres.map(d=>`<option>${esc(d)}</option>`).join('')}</select>`:'');
-  $('fMarc').innerHTML=FM.marc.map((m,i)=>`<span class="pc">${av(m.nome,m.grupo)}${esc(m.nome)} <span class="g">${esc(GRUPO_ROT[m.grupo]||'')}</span><span class="resp${m.responsavel?' on':''}" title="Responsável: pode marcar como realizado" onclick="FM.marc[${i}].responsavel=!FM.marc[${i}].responsavel;fmRender()">resp.</span><button class="rm" onclick="FM.marc.splice(${i},1);fmRender()">×</button></span>`).join('')
+    +(livres.length?`<select class="addp" onchange="if(this.value){FM.discs.push(this.value);fmRender();sugerirEtapa()}"><option value="">+ disciplina</option>${livres.map(d=>`<option value="${esc(d)}">${esc(d)}${DISC_ROT[d]&&DISC_ROT[d].toUpperCase()!==d?' — '+esc(DISC_ROT[d]):''}</option>`).join('')}</select>`:'');
+  $('fMarc').innerHTML=FM.marc.map((m,i)=>`<span class="pc">${av(m.nome,m.grupo)}${esc(m.nome)} <span class="g">${esc(GRUPO_ROT[m.grupo]||'')}</span><span class="resp${m.responsavel?' on':''}" title="Responsável: pode marcar como realizado" onclick="fmResp(${i})">resp.</span>${m.grupo==='projetista'?`<span class="resp${m.interno?' int':' on'}" title="${m.interno?'Interno: fica citado no registro, mas não vê nem é avisado. Clique para avisar.':'Avisa: vê este registro e os comentários, no painel dele. Clique para deixar interno.'}" onclick="fmInterno(${i})">${m.interno?'interno':'avisa'}</span>`:''}<button class="rm" onclick="FM.marc.splice(${i},1);fmRender()">×</button></span>`).join('')
     +`<button class="addp" id="fAddP" onclick="pickPessoa(this)">+ marcar pessoa do empreendimento…</button>`;
-  const fora=FM.marc.filter(m=>m.grupo!=='coordenacao');
-  $('fAvMarc').style.display=fora.length?'flex':'none';
-  $('fAvMarc').innerHTML=fora.length?`<svg class="ic" style="margin-top:2px"><use href="#i-eye"/></svg><div>${fora.map(m=>esc(m.nome)+' ('+esc(GRUPO_ROT[m.grupo]||m.grupo)+')').join(', ')} passa${fora.length>1?'m':''} a ver <b>este item e os comentários dele</b>, não o diário inteiro.${fora.some(m=>m.grupo==='obra')?' Para a obra, marcar equivale a publicar este item.':''}</div>`:'';
+  const fora=FM.marc.filter(m=>m.grupo!=='coordenacao' && !m.interno), intn=FM.marc.filter(m=>m.interno);
+  $('fAvMarc').style.display=(fora.length||intn.length)?'flex':'none';
+  $('fAvMarc').innerHTML=(fora.length||intn.length)?`<svg class="ic" style="margin-top:2px"><use href="#i-eye"/></svg><div>${fora.length?`${fora.map(m=>esc(m.nome)+' ('+esc(GRUPO_ROT[m.grupo]||m.grupo)+')').join(', ')} passa${fora.length>1?'m':''} a ver <b>este item e os comentários dele</b>, não o diário inteiro.${fora.some(m=>m.grupo==='obra')?' Para a obra, marcar equivale a publicar este item.':''}${fora.some(m=>m.grupo==='projetista')?' Se o assunto for interno da coordenação, troque o projetista para <b>interno</b>.':''}`:''}${intn.length?`${fora.length?' ':''}${intn.map(m=>esc(m.nome)).join(', ')} fica${intn.length>1?'m':''} só citado${intn.length>1?'s':''} (interno): não vê${intn.length>1?'em':''} nem é avisado.`:''}</div>`:'';
   $('fVinc').innerHTML=FM.vinc.map((v,i)=>`<span class="pc v"><svg class="ic"><use href="#${VIC[v.tipo]||'i-doc'}"/></svg><span class="mo">${esc(vRot(v))}</span>${v.tipo==='doc'&&v.rev?`<small>${esc(v.rev_cod||'rev.')} fixada</small>`:''}<button class="rm" onclick="FM.vinc.splice(${i},1);fmRender()">×</button></span>`).join('')
     +`<button class="vadd" id="fVAdd" onclick="vincMenu(this)"><svg class="ic"><use href="#i-plus"/></svg> vincular</button>`;
   $('fAnx').innerHTML=FM.anexos.map((a,i)=>`<span class="anx"><svg class="ic"><use href="#i-clip"/></svg>${esc(a.nome)}<button class="rm" style="border:0;background:none;color:var(--mut);cursor:pointer" onclick="FM.anexos.splice(${i},1);fmRender()">×</button></span>`).join('')
@@ -993,7 +999,7 @@ async function salvarForm(){
     let v=snapForm(), juntou='';
     const pDe=(v,versao)=>({ id:FM.id, empreendimento_id:EMP.id, tags:v.tags, disciplinas:v.disciplinas, etapa:v.etapa, titulo:v.titulo, texto:v.texto,
       critico:v.critico, prazo:v.prazo, vinculos:v.vinculos, anexos:v.anexos,
-      marcados:v.marcados.map(m=>({usuario_id:m.usuario_id,responsavel:!!m.responsavel})), versao:versao||null });
+      marcados:v.marcados.map(m=>({usuario_id:m.usuario_id,responsavel:!!m.responsavel,interno:!!m.interno})), versao:versao||null });
     let p=pDe(v,FM.versao), row=null;
     for(let tent=0;;tent++){
       const r=await sb.rpc('diario_salvar',{p});
@@ -1028,17 +1034,20 @@ function fecharOv(id){ $(id).classList.remove('on'); fecharAcp(); }
 // ── seletores (pessoas, vínculos) e @menção ─────────────────────────────────
 let ACP=null;
 function fecharAcp(){ $('acp').style.display='none'; ACP=null; }
+function fmResp(i){ const m=FM.marc[i]; m.responsavel=!m.responsavel; if(m.responsavel) m.interno=false; fmRender(); }   // responsável precisa ver o item
+function fmInterno(i){ const m=FM.marc[i]; m.interno=!m.interno; if(m.interno) m.responsavel=false; fmRender(); }
 function mostrarAcp(ancora, html, onPick){
   const el=$('acp'); el.innerHTML=html; el.style.display='block';
   const r=ancora.getBoundingClientRect(); const h=Math.min(280, el.scrollHeight);
   let top=r.bottom+4; if(top+h>innerHeight-8) top=Math.max(8,r.top-h-4);
-  el.style.left=Math.max(8,Math.min(r.left, innerWidth-308))+'px'; el.style.top=top+'px';
+  const dir=r.width<300 && (r.left+r.width/2)>innerWidth/2;   // botão do lado direito: o menu cresce para a esquerda, alinhado ao botão
+  el.style.left=Math.max(8,Math.min(dir?r.right-300:r.left, innerWidth-308))+'px'; el.style.top=top+'px';
   ACP={onPick};
   el.querySelectorAll('.o').forEach(o=>o.onmousedown=e=>{ e.preventDefault(); onPick(o.dataset.v); });
 }
 document.addEventListener('mousedown',e=>{ if(ACP && !$('acp').contains(e.target)) fecharAcp(); });
 function htmlPessoas(lista){
-  const ordem=['coordenacao','gestao','obra','setor']; let h='';
+  const ordem=['coordenacao','gestao','obra','setor','projetista']; let h='';
   ordem.forEach(g=>{ const l=lista.filter(p=>p.grupo===g); if(!l.length) return;
     h+=`<div class="g">${esc(GRUPO_ROT[g])}</div>`+l.map(p=>`<div class="o" data-v="${p.usuario_id}">${av(p.nome,p.grupo)}${esc(p.nome)}<small>${esc(String(p.funcao||'').replace(/_/g,' '))}</small></div>`).join(''); });
   return h||'<div class="g">ninguém encontrado</div>';
@@ -1356,14 +1365,17 @@ function atCampo(k,v){ AE[k]=v; atSujo(); }
 function atEsq(){
   const a=AE, vis=a.tipo==='visita', p=a.participantes;
   const pcs=p.map((x,i)=>`<div class="ptc">${av(x.nome,x.externo?'':(x.grupo==='projetista'?'setor':x.grupo))}<div style="min-width:0">${esc(x.nome)}${x.externo?' <span class="ext">externo</span>':''}
-      <div class="f">${esc([x.disc, x.empresa||x.funcao].filter(Boolean).join(' · '))}${x.conduziu?' · <b style="color:var(--am)">conduz</b>':''}${x.externo&&x.email?' · '+esc(x.email):''}</div></div>
+      <div class="f">${esc([x.disc, x.empresa||x.funcao].filter(Boolean).join(' · '))}${x.externo&&x.email?' · '+esc(x.email):''}</div></div>
       <span class="pr" title="Presente / Ausente"><span class="${x.presenca!=='ausente'?'on':''}" onclick="atPart(${i},'presenca','presente')">P</span><span class="${x.presenca==='ausente'?'on':''}" onclick="atPart(${i},'presenca','ausente')">A</span></span>
-      ${x.conduziu?'':`<button class="addp" title="Quem conduziu" onclick="atConduz(${i})">conduz</button>`}<button class="addp" title="Tirar da ata" onclick="atTirar(${i})">×</button></div>`).join('');
+      <button class="addp" title="Tirar da ata" onclick="atTirar(${i})">×</button></div>`).join('');
+  const cond=p.find(x=>x.conduziu);
+  const condSel=p.length?`<div class="fg" style="margin-top:9px"><label>${vis?'Visita conduzida por':'Conduzida por'} <span class="sug" style="color:var(--mut)">recebe as respostas ao e-mail da ata</span></label>
+    <select class="inp" onchange="atConduz(this.value===''?-1:+this.value)">${cond?'':'<option value="" selected>— escolher —</option>'}${p.map((x,i)=>`<option value="${i}"${x.conduziu?' selected':''}>${esc(x.nome)}${x.externo?' (externo)':''}</option>`).join('')}</select></div>`:'';
   $('aeEsq').innerHTML=`
    <div class="fg"><label>Título</label><input class="inp" id="aeTit" value="${esc(a.titulo)}" placeholder="${vis?'Ex.: Visita à estrutura — 2º pavimento':'Ex.: Coordenação semanal #4'}" oninput="atCampo('titulo',this.value)"></div>
-   <div class="row" style="grid-template-columns:1.3fr 1fr 1fr"><div class="fg"><label>Data</label><input class="inp" type="date" value="${esc(a.data||'')}" onchange="atCampo('data',this.value)"></div>
-    <div class="fg"><label>Início</label><input class="inp" type="time" value="${esc(a.hora_ini||'')}" onchange="atCampo('hora_ini',this.value)"></div>
-    <div class="fg"><label>Fim</label><input class="inp" type="time" value="${esc(a.hora_fim||'')}" onchange="atCampo('hora_fim',this.value)"></div></div>
+   <div class="row" style="grid-template-columns:1.3fr 1fr 1fr"><div class="fg"><label>Data</label><input class="inp" type="date" value="${esc(a.data||'')}" oninput="atCampo('data',this.value)" onchange="atCampo('data',this.value)"></div>
+    <div class="fg"><label>Início</label><input class="inp" type="time" value="${esc(a.hora_ini||'')}" oninput="atCampo('hora_ini',this.value)" onchange="atCampo('hora_ini',this.value)"></div>
+    <div class="fg"><label>Fim</label><input class="inp" type="time" value="${esc(a.hora_fim||'')}" oninput="atCampo('hora_fim',this.value)" onchange="atCampo('hora_fim',this.value)"></div></div>
    ${vis?`<div class="fg"><label>Pavimentos visitados <span class="sug" style="color:var(--mut)">separe por vírgula</span></label><input class="inp" value="${esc((a.pavimentos||[]).join(', '))}" placeholder="Ex.: 2º PAV, COB" oninput="atCampo('pavimentos',this.value.split(',').map(s=>s.trim()).filter(Boolean));atDirPav()"></div>
      <div class="fg"><label>Clima / condições</label><input class="inp" value="${esc(a.clima||'')}" placeholder="Ex.: sol, seco" oninput="atCampo('clima',this.value)"></div>`
    :`<div class="fg"><label>Modo e local</label><div style="display:flex;gap:6px;align-items:center"><span class="seg"><span class="${a.modo!=='online'?'on':''}" onclick="atCampo('modo','presencial');atEsq()">Presencial</span><span class="${a.modo==='online'?'on':''}" onclick="atCampo('modo','online');atEsq()">Online</span></span><input class="inp" value="${esc(a.local||'')}" placeholder="${a.modo==='online'?'Link ou plataforma':'Ex.: contêiner da obra'}" style="flex:1" oninput="atCampo('local',this.value)"></div></div>`}
@@ -1374,7 +1386,7 @@ function atEsq(){
     <div id="aeExt" style="display:none;margin-top:6px;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fff">
      <input class="inp" id="aeExN" placeholder="Nome" style="margin-bottom:5px"><input class="inp" id="aeExE" placeholder="Empresa / função (ex.: cliente, concessionária)" style="margin-bottom:5px">
      <input class="inp" id="aeExM" type="email" placeholder="E-mail (para receber a ata)" style="margin-bottom:6px">
-     <div style="display:flex;gap:6px;justify-content:flex-end"><button class="b" onclick="$('aeExt').style.display='none'">Cancelar</button><button class="b p" onclick="atExtAdd()">Incluir</button></div></div></div>
+     <div style="display:flex;gap:6px;justify-content:flex-end"><button class="b" onclick="$('aeExt').style.display='none'">Cancelar</button><button class="b p" onclick="atExtAdd()">Incluir</button></div></div>${condSel}</div>
    ${vis?'':`<div class="fg"><label>Próxima reunião</label><input class="inp" value="${esc(a.proxima||'')}" placeholder="Ex.: 20/12/2026 · 14:00" oninput="atCampo('proxima',this.value)"></div>`}`;
 }
 function atPart(i,k,v){ AE.participantes[i][k]=v; atSujo(); atEsq(); atDir(); }
@@ -1823,14 +1835,14 @@ async function detAtualizar(){
 
 // ── item 12: trava de versão e junção ao salvar ─────────────────────────────
 const CAMPOS={ tags:'Tags', disciplinas:'Disciplinas', etapa:'Etapa', titulo:'Título', texto:'Texto', critico:'Crítico', prazo:'Prazo', vinculos:'Vínculos', anexos:'Anexos', marcados:'Marcados' };
-const ordMarc=l=>l.map(m=>({usuario_id:m.usuario_id, responsavel:!!m.responsavel, nome:m.nome||''})).sort((a,b)=>String(a.usuario_id).localeCompare(String(b.usuario_id)));
+const ordMarc=l=>l.map(m=>({usuario_id:m.usuario_id, responsavel:!!m.responsavel, interno:!!m.interno, nome:m.nome||''})).sort((a,b)=>String(a.usuario_id).localeCompare(String(b.usuario_id)));
 function snapDe(it, ms){ return { tags:tagsDe(it).slice(), disciplinas:(it.disciplinas||[]).slice(), etapa:it.etapa||'', titulo:it.titulo||'', texto:(it.texto||'').replace(/\r\n/g,'\n'),
   critico:!!it.critico, prazo:it.prazo||'', vinculos:JSON.parse(JSON.stringify(it.vinculos||[])), anexos:JSON.parse(JSON.stringify(it.anexos||[])), marcados:ordMarc(ms||[]) }; }
 function snapForm(){ return { tags:FM.tags.slice(), disciplinas:FM.discs.slice(), etapa:$('fEtapa').value||'', titulo:$('fTitulo').value.trim(), texto:$('fTexto').value,
   critico:$('fCrit').checked, prazo:$('fPrazo').value||'', vinculos:FM.vinc, anexos:FM.anexos, marcados:ordMarc(FM.marc) }; }
 function igual(k,a,b){
   const j=JSON.stringify;
-  if(k==='marcados') return j(a.map(m=>[m.usuario_id,!!m.responsavel]))===j(b.map(m=>[m.usuario_id,!!m.responsavel]));
+  if(k==='marcados') return j(a.map(m=>[m.usuario_id,!!m.responsavel,!!m.interno]))===j(b.map(m=>[m.usuario_id,!!m.responsavel,!!m.interno]));
   if(k==='vinculos') return j(a.map(v=>[v.tipo,String(v.ref),v.rev||''])) ===j(b.map(v=>[v.tipo,String(v.ref),v.rev||'']));
   if(k==='anexos') return j(a.map(x=>x.path))===j(b.map(x=>x.path));
   if(k==='tags') return j(a.slice().sort())===j(b.slice().sort());
@@ -1843,7 +1855,7 @@ function valorTxt(k,v){
   if(k==='prazo') return v?prazoBr(v):'sem prazo';
   if(k==='vinculos') return v.map(x=>vRot(x)+(x.rev_cod?' ('+x.rev_cod+')':'')).join(', ')||'nenhum';
   if(k==='anexos') return v.map(a=>a.nome).join(', ')||'nenhum';
-  if(k==='marcados') return v.map(m=>m.nome+(m.responsavel?' (resp.)':'')).join(', ')||'ninguém';
+  if(k==='marcados') return v.map(m=>m.nome+(m.responsavel?' (resp.)':m.interno?' (interno)':'')).join(', ')||'ninguém';
   if(k==='texto') return v?(v.length>300?v.slice(0,300)+'…':v):'(vazio)';
   return v||'—';
 }
