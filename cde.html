@@ -1728,7 +1728,7 @@ async function carregarDocs(){
   const paralelo = Promise.all([carregarPavimentos(), carregarPranchasVinculadas(), carregarAptsPorDoc(), carregarFederacoes(), mpCarregarCfg()]);
   if(ids.length){
     // 'motivo' (item 110) é coluna nova: sem o SQL rodado, cai para a lista sem ela.
-    const RCOLS='id,documento_id,revisao,estado,status,recebido_em,aprovado_em,ressalvas';
+    const RCOLS='id,documento_id,revisao,estado,status,recebido_em,aprovado_em,ressalvas,defeito_3d_em,pend3d_encerrada_em,pend3d_motivo';
     let rq = await _inLotes(l=>sb.from('cde_revisao_auria').select(RCOLS+',motivo').in('documento_id',l), ids);
     if(rq.error) rq = await _inLotes(l=>sb.from('cde_revisao_auria').select(RCOLS).in('documento_id',l), ids);
     revs=rq.data||[];
@@ -2537,7 +2537,9 @@ function bim3dDe(d){
   const rs=d.revs||[];
   const rev=rs.find(r=>{ const a=_ifcDaRev(r); return r.status!=='DEVOLVIDO' && a && a.frag_status==='pronto' && a.frag_path; })||null;
   const topo=rs[0]||null, it=_ifcDaRev(topo);
-  const nova=(topo && topo!==rev && it && it.frag_status!=='pronto') ? topo : null;
+  // Item 9g: pendência encerrada pela coordenação ("manter a anterior") não avisa mais;
+  // a devolução e o motivo continuam no histórico.
+  const nova=(topo && topo!==rev && it && it.frag_status!=='pronto' && !topo.pend3d_encerrada_em) ? topo : null;
   return { rev, ifc: rev?_ifcDaRev(rev):null, nova, novaIfc: nova?it:null };
 }
 // Texto curto do aviso ("a R02 não gerou o 3D…"), ou '' quando não há o que avisar.
@@ -8473,14 +8475,21 @@ async function renderDetalhe(){
       + ({erro:'a conversão falhou', processando:'ainda convertendo', pendente:'aguardando o conversor'}[ifcSem3d.frag_status]||'não convertido')
       + '). Ela só pode ser liberada depois que o modelo abrir.') : '';
     const temLibera = trans.some(([to])=>LIBERA.includes(to));
+    // Item 9g: revisão mais nova devolvida sem 3D = pendência aberta (cobrada do projetista
+    // pela régua cobranca_pend3d_rodar). A coordenação pode encerrar mantendo a anterior, com
+    // motivo, sem esperar revisão nova: o aviso sai da tela; o registro fica.
+    const pend3d = podeAgir && r.status==='DEVOLVIDO' && !r.pend3d_encerrada_em && !!ifcSem3d;
+    const vig3d = pend3d ? revs.find(x=>x!==r && x.status!=='DEVOLVIDO' && (porRev[x.id]||[]).some(a=>!a.removido_em && (a.extensao||'').toLowerCase()==='ifc' && a.frag_status==='pronto')) : null;
+    const btnPend = pend3d ? `<button class="btn sec sm" onclick="encerrarPend3d('${r.id}','${esc(vig3d?vig3d.revisao:'')}')" title="Tira o aviso de “sem 3D” da tela sem esperar revisão nova. A devolução e o motivo continuam no histórico.">${vig3d?'Manter a '+esc(vig3d.revisao)+' e encerrar pendência':'Encerrar pendência do 3D'}</button>` : '';
+    const encTxt = r.pend3d_encerrada_em ? `<div class="rev-motivo"><b>Pendência do 3D encerrada</b> em ${esc(fmtData(r.pend3d_encerrada_em))}: ${esc(r.pend3d_motivo||'')}</div>` : '';
     const remover=removiveis.has(r.id)?`<button class="btn sec sm" style="border-color:#A32D2D;color:#A32D2D" onclick="removerArquivosRev('${r.id}')">Remover arquivos (defeito)</button>`:'';
-    const acts=(podeAgir&&trans.length)||remover?`<div class="rev-acts">${podeAgir&&trans.length?`<span class="lbl">Mover para:</span>${trans.map(([to,label])=>{ const trava=ifcSem3d&&LIBERA.includes(to);
-      return `<button class="btn sm" style="background:${STMAP[to]?STMAP[to].cor:'var(--navy)'};color:#fff${trava?';opacity:.45;cursor:not-allowed':''}" ${trava?`disabled title="${esc(travaTxt)}"`:`onclick="mudarStatus('${r.id}','${to}')"`}>${esc(label)}</button>`; }).join('')}`:''}${remover}${podeAgir&&temLibera&&ifcSem3d?`<div class="rev-trava">${esc(travaTxt)}</div>`:''}</div>`:'';
-    return `<div class="rev-item"><div class="rev-top"><span class="rv">${esc(r.revisao)}</span><span class="st" style="background:${s.cor}">${esc(s.rotulo)}</span><span class="dt">recebida ${fmtData(r.recebido_em)}</span></div>${r.motivo?`<div class="rev-motivo">✎ <b>O que mudou:</b> ${esc(r.motivo)}</div>`:''}${r.ressalvas?`<div class="ressalva">⚠ Ressalvas: ${esc(r.ressalvas)}</div>`:''}<div class="rev-files">${filesHtml}</div>${acts}</div>`;
+    const acts=(podeAgir&&trans.length)||remover||btnPend?`<div class="rev-acts">${podeAgir&&trans.length?`<span class="lbl">Mover para:</span>${trans.map(([to,label])=>{ const trava=ifcSem3d&&LIBERA.includes(to);
+      return `<button class="btn sm" style="background:${STMAP[to]?STMAP[to].cor:'var(--navy)'};color:#fff${trava?';opacity:.45;cursor:not-allowed':''}" ${trava?`disabled title="${esc(travaTxt)}"`:`onclick="mudarStatus('${r.id}','${to}')"`}>${esc(label)}</button>`; }).join('')}`:''}${remover}${btnPend}${podeAgir&&temLibera&&ifcSem3d?`<div class="rev-trava">${esc(travaTxt)}</div>`:''}</div>`:'';
+    return `<div class="rev-item"><div class="rev-top"><span class="rv">${esc(r.revisao)}</span><span class="st" style="background:${s.cor}">${esc(s.rotulo)}</span><span class="dt">recebida ${fmtData(r.recebido_em)}</span></div>${r.motivo?`<div class="rev-motivo">✎ <b>O que mudou:</b> ${esc(r.motivo)}</div>`:''}${r.ressalvas?`<div class="ressalva">⚠ Ressalvas: ${esc(r.ressalvas)}</div>`:''}${encTxt}<div class="rev-files">${filesHtml}</div>${acts}</div>`;
   }).join('') || '<div style="padding:14px;color:var(--mut)">Sem revisões.</div>';
 
   // Histórico / log do documento
-  const ACAO={ recebeu:'📥 Recebido', status:'🔁 Status', recepcao:'✓ Recepção confirmada', titulo:'✎ Descrição editada', renomeado:'<svg class="ci" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.6 4.2v5.6l7.8 7.8 5.6-5.6L8.2 4.2z"/><circle cx="6" cy="7.6" r="1.2"/></svg> Disciplina renomeada', recodificado:'✎ Recodificada', arquivos_removidos:'🗑 Arquivos removidos' };
+  const ACAO={ recebeu:'📥 Recebido', status:'🔁 Status', recepcao:'✓ Recepção confirmada', titulo:'✎ Descrição editada', renomeado:'<svg class="ci" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.6 4.2v5.6l7.8 7.8 5.6-5.6L8.2 4.2z"/><circle cx="6" cy="7.6" r="1.2"/></svg> Disciplina renomeada', recodificado:'✎ Recodificada', arquivos_removidos:'🗑 Arquivos removidos', pendencia_3d:'✓ Pendência do 3D encerrada' };
   const logHtml = evs.length ? `<div class="det-log"><h4>Histórico</h4>${evs.map(e=>{
       let txt=ACAO[e.acao]||e.acao;
       if(e.acao==='status') txt='🔁 '+(STMAP[e.de_status]?STMAP[e.de_status].rotulo:e.de_status||'')+' → '+(STMAP[e.para_status]?STMAP[e.para_status].rotulo:e.para_status||'');
@@ -8545,6 +8554,19 @@ async function mudarStatus(revId,novo){
   }catch(e){ const m=(e&&e.message)||String(e); alert(/permission|row-level|policy|42501/i.test(m)?'Sem permissão para alterar o status.':'Erro: '+m); }
 }
 
+// Item 9g (2026-12-17): encerrar a pendência do 3D sem revisão nova. Motivo obrigatório;
+// o banco (cde_pend3d_encerrar) confere se é a coordenação e grava o evento no histórico.
+async function encerrarPend3d(revId, vig){
+  const m=prompt((vig?'Manter a '+vig+' e encerrar':'Encerrar')+' a pendência do 3D sem esperar revisão nova.\n\nMotivo (fica no histórico da revisão):','');
+  if(m===null) return;
+  if(m.trim().length<5){ alert('Descreva o motivo: ele fica no histórico da revisão.'); return; }
+  try{
+    const { data, error } = await sb.rpc('cde_pend3d_encerrar',{ p_rev:revId, p_motivo:m.trim() }); if(error) throw error;
+    atualizarRevisaoLocal(revId, { pend3d_encerrada_em:new Date().toISOString(), pend3d_motivo:m.trim() });
+    if(DOC_SEL) await renderDetalhe();
+    _cdeToast('Pendência do 3D encerrada'+(data&&data.mantida?(': vale a '+data.mantida):'')+'.');
+  }catch(e){ alert('Não foi possível: '+((e&&e.message)||e)); }
+}
 // Devolvida por defeito do arquivo: apaga os arquivos e mantém o registro da revisão.
 // A regra de quem pode está no banco (cde_rev_removivel).
 async function removerArquivosRev(revId){
