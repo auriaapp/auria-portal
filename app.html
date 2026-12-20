@@ -1161,6 +1161,12 @@ body.vz-dir-emp #sideRight #rvDMk{display:block!important}
 #mkProps .mkpCh:hover{color:var(--txt)}#mkProps .mkpCh.on{border-color:var(--rvLar,#F28C28);color:var(--rvLar,#F28C28);background:var(--rvLarT)}
 #mkProps .mkpRg{width:100%;margin:7px 0 0;accent-color:var(--rvLar,#F28C28);height:16px;cursor:pointer}
 #mkProps .mkpNt{font-size:10.5px;color:var(--mut);line-height:1.35;margin-top:5px}
+#mkProps .mkpSw{display:flex;align-items:center;gap:9px;margin-top:8px;font-size:11.5px;cursor:pointer;user-select:none}
+#mkProps .mkpSw small{display:block;color:var(--mut);font-size:10px}
+#mkProps .mkpTg{width:30px;height:17px;border-radius:9px;background:var(--bg2);border:1px solid var(--line);position:relative;flex:none;margin-left:auto;box-sizing:border-box}
+#mkProps .mkpTg::after{content:'';position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#8CA0C4}
+#mkProps .mkpTg.on{background:var(--rvLarT);border-color:var(--rvLar)}#mkProps .mkpTg.on::after{left:15px;background:var(--rvLar)}
+#mkSnapMk{position:absolute;width:11px;height:11px;margin:-6px 0 0 -6px;border:2px solid var(--rvLar,#F28C28);background:rgba(242,140,40,.15);box-sizing:border-box;pointer-events:none;z-index:40;display:none}
 #mkProps .mkpAc{display:flex;gap:4px;padding:7px 10px;background:var(--bg2);border-bottom:1px solid var(--line)}
 #mkProps .mkpAc button{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--line);border-radius:7px;padding:5px 0;background:var(--panel);color:var(--txt);font:inherit;font-size:11px;cursor:pointer}
 #mkProps .mkpAc button.p{flex:2.2;border-color:var(--rvLar,#F28C28);color:var(--rvLar,#F28C28)}#mkProps .mkpAc button.x{color:#F87171}
@@ -1191,6 +1197,7 @@ body.mkNosOn #pinsSvg,body.mkNosOn #pinsSvg *{pointer-events:none!important}
 #cotaPanel .medIt .tx small{color:var(--mut);font-size:10px}
 #cotaPanel .medIt .v{font-family:Consolas,'Cascadia Mono',monospace;font-weight:700;white-space:nowrap}
 #cotaPanel .medIt .x{background:none;border:0;color:var(--mut);cursor:pointer;font-size:12px;padding:0 2px}#cotaPanel .medIt .x:hover{color:#F87171}
+#cotaPanel .medIt .x.olho{display:flex;align-items:center}#cotaPanel .medIt .x.olho svg{width:14px;height:14px}#cotaPanel .medIt .x.olho:hover{color:var(--rvLar,#E8833A)}#cotaPanel .medIt .x.olho.off{color:var(--rvLar,#E8833A)}
 #cotaPanel .medFer{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:4px 0 2px}
 #cotaPanel .medFer button{height:30px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:7px;background:none;color:var(--txt);cursor:pointer}
 #cotaPanel .medFer button:hover:not(:disabled){background:var(--bg2)}#cotaPanel .medFer button:disabled{opacity:.35;cursor:not-allowed}
@@ -3187,9 +3194,11 @@ let ANALISES=[];
 let _analisePend=null;
 let ANALISE_ATUAL=null;   // id da análise aberta/salva agora (null = nenhuma)
 async function carregarAnalises(){
-  ANALISES=[];
-  if(EMP){
-    try{ const { data }=await sb.from('analises_auria').select('*').eq('empreendimento_id',EMP.id).order('criado_em',{ascending:false}); ANALISES=data||[]; }
+  // item 263: troca as listas de uma vez quando os dados chegam — esvaziar antes do await deixava a barra de abas
+  // ser desenhada no meio (sem pastas → caía em Recentes e mostrava análises de outras pastas por instantes)
+  if(!EMP || (ANALISES[0] && ANALISES[0].empreendimento_id!==EMP.id) || (AN_PASTAS[0] && AN_PASTAS[0].empreendimento_id!==EMP.id)){ ANALISES=[]; AN_PASTAS=[]; AN_NA=new Map(); }   // trocou de empreendimento: limpa já
+  if(EMP){ const emp0=EMP.id;
+    try{ const { data, error }=await sb.from('analises_auria').select('*').eq('empreendimento_id',emp0).order('criado_em',{ascending:false}); if(error) throw error; if(EMP&&EMP.id===emp0) ANALISES=data||[]; }
     catch(e){ console.warn('carregarAnalises:',e.message||e); }
     try{ await anPastasCarregar(); }catch(e){ console.warn('pastas:',e.message||e); }   // item 108
     try{ await icConjCarregar(); }catch(e){ console.warn('conjuntos:',e.message||e); }   // item 152
@@ -5229,6 +5238,8 @@ function renderPins(){
 }
 
 // Barra superior = VISUALIZAÇÃO dos pins (mostrar/ocultar).
+// item 264: criar apontamento (ou editar os pins dele) com os pins ocultos religa a visualização sozinho
+function _pinsLigar(){ if(!PINS_VISIVEIS) toggleVerPins(); }
 function toggleVerPins(){
   PINS_VISIVEIS=!PINS_VISIVEIS;
   $('btnVerPins').classList.toggle('on', PINS_VISIVEIS);
@@ -5242,6 +5253,7 @@ function ativarApontar(lado){
   if(F3D_MODO && lado!=='2d'){ f3dApontarToggle(); return; }
   APONTAR=!APONTAR;
   if(!APONTAR){ PJ_NOTA=false; DIARIO_PEND=null; }
+  else _pinsLigar();
   $(lado==='2d'?'btn2Apontar':'btnApontar').classList.toggle('on', APONTAR);
   $('stage').classList.toggle('modo-pin', APONTAR||PIN_EDIT);
   $('modoHint').textContent = APONTAR ? 'clique na prancha para criar o apontamento' : '';
@@ -5250,6 +5262,7 @@ function ativarApontar(lado){
 function alternarModoPin(){ setPinEdit(!PIN_EDIT); }
 function setPinEdit(on){
   PIN_EDIT=!!on;
+  if(PIN_EDIT) _pinsLigar();
   if(PIN_EDIT && DRAW_TOOL) setDrawTool(DRAW_TOOL);   // desenho e edição de pins não ficam ligados juntos (clique ambíguo)
   const be=$('apBtnPin'); if(be){ be.classList.toggle('on', PIN_EDIT); be.textContent = PIN_EDIT ? '✔ Concluir edição de pins' : '✏️ Editar pins'; }
   document.body.classList.toggle('pin-edit', PIN_EDIT);
@@ -5983,6 +5996,8 @@ function setCotaMode(m){
   if(m==='area' && !TRENA.m_por_pt){ alert('Calibre a escala primeiro no botão 🎯 Calibrar.'); return; }
   const saindoDeArea = COTA_MODE==='area' && m!=='area';
   COTA_MODE=(COTA_MODE===m?null:m);
+  // item 250: com a régua de marcação ligada o clique ia para ela (desenhava outra cota em vez de calibrar) — calibrar desliga a régua; ela volta ao terminar
+  if(COTA_MODE==='cal'){ try{ if(MK_ON) mkToggle(false); }catch(_){} }
   if(saindoDeArea || COTA_MODE!=='area'){ _areaPoly=null; _areaCur=null; }   // cancela polígono pendente ao trocar de modo
   $('stage').classList.toggle('modo-pin', !!COTA_MODE||!!DRAW_TOOL||PIN_EDIT||APONTAR);
   $('modoHint').textContent = COTA_MODE==='cal' ? 'arraste sobre um comprimento CONHECIDO e informe os metros'
@@ -11772,7 +11787,7 @@ function locaisDoEmp(){
   return [...new Set(out)];
 }
 
-function novoApontamento(nx,ny){
+function novoApontamento(nx,ny){ _pinsLigar();
   if(APP_RO && !pjPodeCriar('2d')){ roAviso(); return; }
   // O apontamento pertence à prancha em FOCO (a que o usuário está analisando),
   // NÃO à base. Ao federar (ex.: Estrutura base + Instalações por cima), apontar
@@ -14951,14 +14966,15 @@ function _anLS(k){ return 'an_'+k+'_'+((EMP&&EMP.id)||''); }
 function _anLer(k,d){ try{ const v=localStorage.getItem(_anLS(k)); return v?JSON.parse(v):d; }catch(_){ return d; } }
 function _anGrava(k,v){ try{ localStorage.setItem(_anLS(k), JSON.stringify(v)); }catch(_){} }
 async function anPastasCarregar(){
-  AN_PASTAS=[]; AN_NA=new Map(); if(!EMP) return;
+  if(!EMP){ AN_PASTAS=[]; AN_NA=new Map(); return; }
   const [pa, li]=await Promise.all([
     sb.from('analise_pasta_auria').select('*').eq('empreendimento_id',EMP.id).eq('dono',USER.id).order('ordem').order('nome'),
     sb.from('analise_na_pasta_auria').select('analise_id,pasta_id').eq('pessoa',USER.id)]);
-  if(pa.error) throw pa.error;
-  AN_PASTAS=pa.data||[];
-  const ids=new Set(AN_PASTAS.map(p=>p.id));
-  ((li&&li.data)||[]).forEach(r=>{ if(ids.has(r.pasta_id)) AN_NA.set(r.analise_id,r.pasta_id); });
+  if(pa.error){ AN_PASTAS=[]; AN_NA=new Map(); throw pa.error; }
+  // item 263: monta fora e troca de uma vez (a barra pode ser desenhada durante o await)
+  const pastas=pa.data||[], na=new Map(), ids=new Set(pastas.map(p=>p.id));
+  ((li&&li.data)||[]).forEach(r=>{ if(ids.has(r.pasta_id)) na.set(r.analise_id,r.pasta_id); });
+  AN_PASTAS=pastas; AN_NA=na;
   AN_PASTA=_anLer('pasta','@rec'); if(!_anPastaValida(AN_PASTA)) AN_PASTA='@rec';
   AN_FORA=_anLer('fora',[]).filter(id=>ANALISES.some(a=>a.id===id));
 }
@@ -15696,7 +15712,8 @@ function mkAn(){ return ANALISE_ATUAL ? ANALISES.find(a=>a.id===ANALISE_ATUAL) :
 function mkPode(){ if(ronConv()) return ronPodeDesenhar(); if(APP_RO||APP_PJ||(typeof MK_FIXO!=='undefined'&&MK_FIXO)) return false; const a=mkAn(); return !ANALISE_ATUAL || (a && rvAnMinha(a)); }
 function mkPid(){ return (typeof _pranchaFocoId==='function') ? _pranchaFocoId() : (PRANCHA&&PRANCHA.id); }
 function mkLayer(pid){ return LAYERS.find(L=>L&&L.prancha&&L.prancha.id===pid); }
-function mkVisivel(m){ const L=mkLayer(m.prancha_id); if(m.tipo==='balao' && (m.dados||{}).reuniao && (typeof REU==='undefined' || m.dados.reuniao!==REU)) return false;   // item 128: balão de reunião só com a reunião aberta
+function mkVisivel(m){ if(typeof MED_OCULTAS!=='undefined' && MED_OCULTAS.has(m.id)) return false;   // item 251
+  const L=mkLayer(m.prancha_id); if(m.tipo==='balao' && (m.dados||{}).reuniao && (typeof REU==='undefined' || m.dados.reuniao!==REU)) return false;   // item 128: balão de reunião só com a reunião aberta
   return (!(m.dados||{}).cam || !!(L && L.visible!==false)) && (m.pg||1)===V.pageNum && !(typeof MK_OCULTA_ANT!=='undefined' && MK_OCULTA_ANT && mkAntiga(m)); }
 function mkPt(e){ const r=$('stage').getBoundingClientRect(); return screenToPage(e.clientX-r.left, e.clientY-r.top); }
 function mkProxNum(){ return MARCS.filter(m=>m.tipo==='balao').reduce((x,m)=>Math.max(x,m.numero||0),0)+1; }
@@ -15950,7 +15967,10 @@ function _mkZ0(m){ return MK_TIPOS_MED.includes(m&&m.tipo) ? _mkZMed() : _mkZLeg
 // Item 203: o adesivo (print) é um objeto da folha: moldura, folga e legenda acompanham a imagem em qualquer zoom
 // (com o mínimo da tela, a moldura parava de diminuir e "crescia" para a direita ao afastar).
 const MK_SEM_MIN_TIPOS=['imagem'];
-function _mkK(m){ const k=V.zoom/_mkZ0(m); return (MK_SEM_MIN || MK_SEM_MIN_TIPOS.includes(m&&m.tipo)) ? k : Math.max(k, MK_KMIN); }
+// item 250: medidas (cota, cadeia, área…) também têm TETO — sem ele, ao aproximar para medir, texto e traço cresciam com o zoom (140% = 2,2×)
+const MK_KMAX_MED=1.4;
+function _mkK(m){ const k=V.zoom/_mkZ0(m); if(MK_SEM_MIN || MK_SEM_MIN_TIPOS.includes(m&&m.tipo)) return k;
+  const k1=Math.max(k, MK_KMIN); return MK_TIPOS_MED.includes(m&&m.tipo) ? Math.min(k1, MK_KMAX_MED) : k1; }
 function mkSvg(m, prev){ const e0=MK_ESC, k=e0*_mkK(m); MK_ESC=k; MK_K=k;
   try{ return _mkSvg0(m, prev); } finally{ MK_ESC=e0; MK_K=1; } }
 function _mkSvg0(m, prev){
@@ -16212,7 +16232,8 @@ function mkRegua(){
     const nm=MK_TOOL==='medir'?MK_MED_NOME[MK_MED]:((MK_TOOLS.find(x=>x[0]===MK_TOOL)||[])[2]||'');
     pr=`<div class="mkpHd">${_mkIc(MK_TOOL==='medir'?MK_MED:MK_TOOL,15)}<b>${esc(nm)}</b><small>${apt?'novo desenho':'nova marcação'}</small></div>`+alvoTx;
     if(MK_TOOL==='medir') pr+=`<div class="mkpSec">${'<div class="mkpChs">'+Object.keys(MK_MED_NOME).map(k=>`<button class="mkpCh ${MK_MED===k?'on':''}" ${!TRENA.m_por_pt&&!MK_MED_SEMESC.includes(k)?'disabled':''} title="${esc(MK_MED_NOME[k])}" onclick="mkUsarIt('m:${k}','medir')">${_mkIc(k,14)}</button>`).join('')+'</div>'}`
-      +`<div class="mkpNt">${MK_MED_SEMESC.includes(MK_MED)?'não depende da escala':TRENA.m_por_pt?(_trenaHerdada()?'⚠ '+esc(_trenaRotulo())+' — calibre esta página se for outra':'✓ '+esc(_trenaRotulo())):'⚠ calibre a escala no Medidas'}</div><div class="mkpNt">Nome, unidade e terminação: selecione a medida depois de feita.</div></div>`;
+      +`<div class="mkpNt">${MK_MED_SEMESC.includes(MK_MED)?'não depende da escala':TRENA.m_por_pt?(_trenaHerdada()?'⚠ '+esc(_trenaRotulo())+' — calibre esta página se for outra':'✓ '+esc(_trenaRotulo())):'⚠ calibre a escala no Medidas'}</div><div class="mkpNt">Nome, unidade e terminação: selecione a medida depois de feita.</div>`
+      +(MK_MED!=='contagem'?`<div class="mkpSw" onclick="mkOsnap()" title="Liga/desliga com F3"><span>Encaixe nos vértices<small>F3 liga/desliga · Shift segurado solta</small></span><span class="mkpTg${MK_OSNAP?' on':''}"></span></div>`:'')+`</div>`;
     else pr+=mkPainelHtml([{tipo:MK_TOOL,dados:mkEst(MK_TOOL)}], MK_TOOL);
   } else if(MK_SELS.size && pode){
     const objs=mkSelObjs();
@@ -16552,7 +16573,7 @@ function mkInstalar(){
     if(!mkPodeAqui()) return;
     e.stopImmediatePropagation(); e.preventDefault();
     if(!_mkPoly && !_mkCh && _focoAviso()) return;          // item 121: foco numa camada oculta
-    const pt=mkPt(e), q={nx:pt.nx,ny:pt.ny};
+    const pt=mkPtSnap(e), q={nx:pt.nx,ny:pt.ny};             // item 271: osnap nas medidas
     if(MK_TOOL==='nuvem'){
       if(_mkPoly){ const f=pageToScreen(_mkPoly.dados.pts[0].nx,_mkPoly.dados.pts[0].ny), r=$('stage').getBoundingClientRect();
         if(_mkPoly.dados.pts.length>=3 && Math.hypot(e.clientX-r.left-f.x, e.clientY-r.top-f.y)<12) mkPolyFim(); else _mkPoly.dados.pts.push(q);
@@ -16624,10 +16645,10 @@ function mkInstalar(){
           if(m.tipo==='chamada') d.b=mv(o.b); else { if(o.a) d.a=mv(o.a); if(o.b) d.b=mv(o.b); if(o.pts) d.pts=o.pts.map(mv); }
           m.dados=d; if(m._ad!=null && APT_EDIT) APT_EDIT.drawings_json[m._ad]=mkParaDesenho(m); });
         try{ renderDrawings(); }catch(_){} } e.stopImmediatePropagation(); return; }
-    if(_mk){ const p=mkPt(e), q={nx:p.nx,ny:p.ny}; if(_mk.dados.pts){ if(e.shiftKey) _mk.dados.pts=[_mk.dados.pts[0],q]; else _mk.dados.pts.push(q); } else _mk.dados.b=q;
+    if(_mk){ const p=mkPtSnap(e), q={nx:p.nx,ny:p.ny}; if(_mk.dados.pts){ if(e.shiftKey) _mk.dados.pts=[_mk.dados.pts[0],q]; else _mk.dados.pts.push(q); } else _mk.dados.b=q;
       if(_mk.tipo==='cota'){ const dd=_mk.dados; if(dd.hv){ const D=_basePageDims(); dd.hv=Math.abs(q.nx-dd.a.nx)*D.w>=Math.abs(q.ny-dd.a.ny)*D.h?'h':'v'; } dd.metros=_mkCotaMetros(dd); }
       try{ renderDrawings(); }catch(_){} e.stopImmediatePropagation(); }
-    else if(_mkPoly){ const p=mkPt(e); _mkPoly._cur={nx:p.nx,ny:p.ny}; try{ renderDrawings(); }catch(_){} }
+    else if(_mkPoly){ const p=mkPtSnap(e); _mkPoly._cur={nx:p.nx,ny:p.ny}; try{ renderDrawings(); }catch(_){} }
     else if(_mkCh){ const p=mkPt(e); _mkCh.cur={nx:p.nx,ny:p.ny}; try{ renderDrawings(); }catch(_){} }
     else if(MK_ON && MK_TOOL==='gabarito' && V.page){ const r=$('stage').getBoundingClientRect(), den=e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom&&!(e.target.closest&&e.target.closest('#mkRegua'));
       const p=den?mkPt(e):null; _mkGhost=p?{nx:p.nx,ny:p.ny}:null; try{ renderDrawings(); }catch(_){} }
@@ -16643,7 +16664,8 @@ function mkInstalar(){
         mv.itens.forEach(({o,d0})=>{ if(o._ad==null) mkAtualizar(o, o.dados, d0); }); mkUndoFecha(grp); }
       mkRender(); return; }
     if(!_mk) return; const m=_mk; _mk=null; e.stopImmediatePropagation();
-    const d=m.dados, ok = d.pts ? d.pts.length>=2 : Math.hypot(d.b.nx-d.a.nx,d.b.ny-d.a.ny)>0.004;
+    // item 262: tamanho mínimo medido na TELA (4 px), não na prancha — com zoom alto 0,4% da prancha eram dezenas de pixels e a linha curta sumia
+    const d=m.dados, ok = d.pts ? d.pts.length>=2 : (()=>{ try{ const A=pageToScreen(d.a.nx,d.a.ny), B=pageToScreen(d.b.nx,d.b.ny); return Math.hypot(B.x-A.x,B.y-A.y)>=4; }catch(_){ return Math.hypot(d.b.nx-d.a.nx,d.b.ny-d.a.ny)>0.004; } })();
     if(ok) mkGravar(m);
     else if(m.tipo==='eixo'){ d.b={nx:d.a.nx,ny:d.a.ny+0.08}; mkGravar(m); }        // só um clique: eixo vertical curto
     else if(m.tipo==='detalhe'){ d.b={nx:d.a.nx+0.05,ny:d.a.ny-0.05}; mkGravar(m); }
@@ -16733,7 +16755,38 @@ function _medRot(m){ const d=m.dados||{};
   return (MK_NOME[_mkTp(m)]||m.tipo)+(d.txt?' '+d.txt+(d.f?' / '+d.f:''):''); }
 let MED_SOMA=new Set();
 function medSoma(id){ if(MED_SOMA.has(id)) MED_SOMA.delete(id); else MED_SOMA.add(id); renderCotaPanel(); }
-function medFerr(k){ if(!MK_ON) mkToggle(true); mkUsarIt('m:'+k,'medir'); }
+// item 251: olho na lista de medidas 2D — esconde só da vista, neste computador e nesta sessão (não apaga nem grava), como no 3D e no CDE
+const MED_OCULTAS=new Set();
+function medOlho(id){ if(MED_OCULTAS.has(id)) MED_OCULTAS.delete(id); else { MED_OCULTAS.add(id); MK_SELS.delete(id); if(MK_SEL===id) MK_SEL=null; } try{ mkRender(); }catch(_){} renderCotaPanel(); }
+function medFerr(k){ if(!MK_ON) mkToggle(true); mkUsarIt('m:'+k,'medir'); try{ if(MK_OSNAP) _mkSnapPrep(); }catch(_){} }
+// ── Item 271: OSNAP das medidas (cota, cadeia, área, ângulo) — encaixa o clique no vértice mais perto do desenho da
+// prancha em FOCO (mesma grade de vértices do PDF da janela Posição e escala: pr3dVertices/pzPerto). Liga/desliga na
+// paleta ou com F3 (como no CAD); Shift segurado solta o encaixe. Preferência guardada neste computador.
+let MK_OSNAP=(()=>{ try{ return localStorage.getItem('auria_mk_osnap')!=='0'; }catch(_){ return true; } })(), _mkSnapUlt=null;
+function mkOsnap(on){ MK_OSNAP = on==null ? !MK_OSNAP : !!on; try{ localStorage.setItem('auria_mk_osnap', MK_OSNAP?'1':'0'); }catch(_){}
+  _mkSnapMostrar(null); try{ mkRegua(); }catch(_){} try{ mkHint(); }catch(_){} if(MK_OSNAP) _mkSnapPrep(); }
+function _mkSnapAtivo(){ return MK_ON && MK_TOOL==='medir' && MK_OSNAP && MK_MED!=='contagem' && !!V.page; }
+function _mkSnapPrep(){ try{ const L=mkLayer(mkPid())||LAYERS[0]; if(L&&L.page&&!L.page._pr3dVx) pr3dVertices(L.page).catch(()=>{}); }catch(_){} }
+// ponto normalizado da base → vértice encaixado (normalizado da base) ou null
+function _mkSnapPt(pt){
+  const L=mkLayer(mkPid())||LAYERS[0]; if(!L||!L.page) return null;
+  if(!L.page._pr3dVx){ _mkSnapPrep(); return null; }
+  const R=12/(V.zoom||1);
+  if(L===LAYERS[0]){ const d=pageWH(L.page), q=pzPerto(L.page, pt.nx*d.w, pt.ny*d.h, R); return q?{ nx:q.u/d.w, ny:q.v/d.h }:null; }
+  const b=pzB2L(L,pt.nx,pt.ny), q=pzPerto(L.page, b.u, b.v, R/b.k); return q?pzL2B(L,q.u,q.v):null;
+}
+// mkPt(e) com o encaixe aplicado quando a ferramenta medir está ativa
+function mkPtSnap(e){ const p=mkPt(e); if(!_mkSnapAtivo() || (e&&e.shiftKey)) return p; const q=_mkSnapPt(p); return q?{ nx:q.nx, ny:q.ny, _snap:true }:p; }
+function _mkSnapMostrar(q){ let el=$('mkSnapMk'); const st=$('stage'); if(!st) return;
+  if(!q){ if(el) el.style.display='none'; return; }
+  if(!el){ el=document.createElement('div'); el.id='mkSnapMk'; el.title='vértice'; st.appendChild(el); }
+  const s=pageToScreen(q.nx,q.ny); el.style.left=s.x+'px'; el.style.top=s.y+'px'; el.style.display='block'; }
+window.addEventListener('mousemove', e=>{
+  if(!_mkSnapAtivo() || e.shiftKey){ if(_mkSnapUlt){ _mkSnapUlt=null; _mkSnapMostrar(null); } return; }
+  const st=$('stage'); if(!st) return; const r=st.getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom || (e.target.closest&&e.target.closest('#mkRegua,#mkProps,.mkFly'))){ _mkSnapUlt=null; _mkSnapMostrar(null); return; }
+  const q=_mkSnapPt(mkPt(e)); _mkSnapUlt=q; _mkSnapMostrar(q); }, { passive:true });
+document.addEventListener('keydown', e=>{ if(e.key!=='F3' || !MK_ON) return; e.preventDefault(); mkOsnap(); rvAviso('Encaixe nos vértices '+(MK_OSNAP?'ligado':'desligado')+' (F3)'); });
 function medPainelHtml(){
   const ms=MARCS.filter(m=>MED_TIPOS.includes(m.tipo)), pode=mkPode(), dt=s=>{ const d=new Date(s); return isNaN(d)?'':d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}); };
   [...MED_SOMA].forEach(id=>{ if(!ms.some(m=>m.id===id)) MED_SOMA.delete(id); });
@@ -16743,6 +16796,7 @@ function medPainelHtml(){
       return `<div class="medIt ${MK_SELS.has(m.id)?'on':''}" style="${L?'':'opacity:.55'}" onclick="mkIr('${esc(m.id)}')" title="${L?'Mostrar e editar na prancha':'Abra a prancha desta medida'}">`
         +(somavel?`<input type="checkbox" ${MED_SOMA.has(m.id)?'checked':''} title="Somar" onclick="event.stopPropagation();medSoma('${esc(m.id)}')">`:'<span style="width:13px"></span>')
         +`<span style="color:${cor};display:flex">${_mkIc(m.tipo==='cota'&&d.hv?'hv':m.tipo,15)}</span><span class="tx"><b>${esc(nm)}</b><small>${esc(m.autor_nome||'')}${m.criado_em?' · '+dt(m.criado_em):''}</small></span><span class="v">${esc(_medValor(m))}</span>`
+        +(()=>{ const oc=MED_OCULTAS.has(m.id); return `<button class="x olho${oc?' off':''}" title="${oc?'Mostrar na prancha':'Ocultar da vista (não apaga)'}" onclick="event.stopPropagation();medOlho('${esc(m.id)}')">${typeof auIc==='function'?auIc(oc?'olhoOff':'olho'):(oc?'◌':'👁')}</button>`; })()
         +((pode||_mkGestMinha(m))?`<button class="x" title="Apagar" onclick="event.stopPropagation();mkApagar('${esc(m.id)}')">✕</button>`:'')+`</div>`; }).join('')
     :'<div style="font-size:10.5px;color:var(--mut);padding:2px 0 4px">Nenhuma medida nesta análise.</div>';
   const cs=(TRENA.cotas||[]).map((c,i)=>({c,i,k:'c'})).filter(x=>_medVisivel(x.c)), as=(TRENA.areas||[]).map((c,i)=>({c,i,k:'a'})).filter(x=>_medVisivel(x.c));
