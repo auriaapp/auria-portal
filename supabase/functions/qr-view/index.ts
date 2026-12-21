@@ -62,6 +62,36 @@ serve(async (req) => {
                  hasNewerUnreleased: !!fd.hasNewerUnreleased });
     }
 
+    // QR por PAVIMENTO: { pav: token } → .frag da revisão LIBERADA do modelo da obra
+    // (principal + complementares) + o pavimento e o de-para p/ isolar o andar.
+    const pavTok: string = (body?.pav || "").trim();
+    if (pavTok) {
+      if (!/^[a-f0-9]{16,64}$/i.test(pavTok)) return j({ error: "token inválido" }, 400);
+      const rp = await fetch(`${SUPABASE_URL}/rest/v1/rpc/cde_qr_pav_dados`,
+        { method: "POST", headers: H, body: JSON.stringify({ p_token: pavTok }) });
+      const pd = rp.ok ? await rp.json().catch(() => null) : null;
+      if (!pd || !pd.pav) return j({ error: "não encontrado" }, 404);
+      const modelos = await Promise.all((pd.modelos || []).map(async (m: any) => ({
+        codigo: m.codigo, disciplina: m.disciplina, revisao: m.revisao, aid: m.aid, principal: !!m.principal, frag: await signR2(m.frag_path),
+      })));
+      return j({ ok: true, empreendimento: pd.empreendimento, pav: pd.pav, pavs: pd.pavs || [], pav_map: pd.pav_map || {},
+                 modelos, faltam: pd.faltam || [], hasNewerUnreleased: !!pd.hasNewerUnreleased });
+    }
+
+    // LINK DO ESTUDO (E3a · backlog 245): { est: token } → .frag do modelo do projetista +
+    // as mudanças do estudo (o 3D aplica por cima, só leitura). Prazo/revogação/registro na RPC.
+    const estTok: string = (body?.est || "").trim();
+    if (estTok) {
+      if (!/^[a-f0-9]{16,64}$/i.test(estTok)) return j({ error: "token inválido" }, 400);
+      const re = await fetch(`${SUPABASE_URL}/rest/v1/rpc/ifc_estudo_link_dados`,
+        { method: "POST", headers: H, body: JSON.stringify({ p_token: estTok }) });
+      const ed = re.ok ? await re.json().catch(() => null) : null;
+      if (!ed) return j({ error: "não encontrado" }, 404);
+      if (ed.erro) return j({ ok: false, erro: ed.erro, expira_em: ed.expira_em || null });
+      return j({ ok: true, acesso: ed.acesso, estudo: ed.estudo, modelo: ed.modelo, ops: ed.ops || [],
+                 frag: await signR2(ed.frag_path, 600) });
+    }
+
     const token: string = (body?.token || "").trim();
     if (!token || !/^[a-f0-9]{16,64}$/i.test(token)) return j({ error: "token inválido" }, 400);
 
