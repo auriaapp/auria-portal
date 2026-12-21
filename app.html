@@ -536,6 +536,7 @@
   .dg4{display:inline-flex;align-items:center;gap:2px;font:800 9px/1.45 'Cascadia Mono',Consolas,monospace;letter-spacing:.03em;border:1px solid var(--q-tag);color:var(--txt);border-radius:4px;padding:0 4px;flex:none}
   .dg4.ok{opacity:.6}.dg4.ok .auIcW{color:var(--q-ok)}
   .dg4.atr{border-color:var(--q-err);color:var(--q-err)}
+  .est4{font-size:10px;line-height:1.45;font-weight:600;color:var(--rvLar);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:34px;flex:0 1 auto}
   .dg4.mais{border-style:dashed;color:var(--mut)}
   .st4{font-style:italic;flex:none}
   .ap-card4 .l3 .auIcW{flex:none;display:inline-flex}
@@ -2801,6 +2802,7 @@ async function pjSalvarApt(){
   const btn=$('apSalvar'); btn.disabled=true; btn.textContent='Salvando…';
   try{
     const bim=(a.dimensao==='bim');
+    for(const p of (a.pontos_json||[])) await f3dEstGuid(p);   // E3b
     if(a._novo){
       if(!pjPodeCriar(bim?'bim':'2d')) throw new Error('Seu acesso não permite abrir apontamento aqui.');
       const pref=(bim?'PRJ-BIM-':'PRJ-')+_pjSig(a.disciplina);
@@ -4954,6 +4956,7 @@ async function carregarApts(){
       .select('*').eq('empreendimento_id', EMP.id).limit(1000);
     if(error) throw error;
     APTS=data||[];
+    await f3dEstNomes();   // E3b
     try{ await aptPendCarregar(); }catch(_){}   // item 113 F2
     try{ await aptVincCarregar(); }catch(_){}   // item 113 F4
     if(APP_PJ) await pjCarregarMarcas();
@@ -7740,7 +7743,7 @@ function f3dProximoId(disc){
 // próprios.
 function f3dNovoApontamento(pt, m, grupo){
   if(APP_RO && !pjPodeCriar('bim')){ roAviso(); return; }
-  if(f3dEstBloq(m)) return;
+  f3dEstNoPin(pt, m);   // E3b: pin em peça de estudo fica ligado ao estudo
   const mdisc = m.disciplina || m.nome || 'Modelo';
   const g = f3dProximoId(mdisc);
   const fornEmails=fornEmails_(mdisc,'bim');
@@ -7751,7 +7754,7 @@ function f3dNovoApontamento(pt, m, grupo){
     dimensao:'bim',
     grupo_id: grupo || g.id,
     participantes:{ [mdisc]:{nivel:'Pendência',emails:fornEmails,prazo:'',conclusao:''} },
-    log_json:[{data:hojeBr(),texto:'Apontamento '+g.id+' criado por '+USER.nome+' no modelo '+(m.nome||mdisc)+' (revisão '+(m.revisao||'?')+') — frente BIM.',tipo:'sistema'}],
+    log_json:[{data:hojeBr(),texto:'Apontamento '+g.id+' criado por '+USER.nome+' no modelo '+(m.nome||mdisc)+' (revisão '+(m.revisao||'?')+(m.estudo&&m.estudo.id?', com o estudo “'+m.estudo.nome+'”':'')+') — frente BIM.',tipo:'sistema'}],
     pontos_json:[pt],
     drawings_json:[],
     prancha_id:null,                         // frente BIM não pertence a prancha
@@ -7978,7 +7981,7 @@ async function f3dPavSelChange(nome){
 //  SEM gerar IFC (a reaplicação mora no bim3d.js: estAplicar). O App sempre abre o
 //  modelo do projetista; o estudo só entra quando alguém escolhe (botão direito no
 //  item → ◇ Ver estudo), abre uma análise salva com ele ou chega pelo "Ver no App"
-//  do editor. Apontamento em peça de modelo em estudo fica recusado até a E3.
+//  do editor. Apontamento em peça de modelo em estudo fica ligado ao estudo (E3b).
 let F3D_EST={};     // arquivoId → { id, nome, status, n, ops } — estudo escolhido
 let F3D_ESTS={};    // arquivoId → [{ id, nome, compartilhado, n }] — ativos que este login vê
 async function f3dEstListar(){
@@ -7994,12 +7997,12 @@ async function f3dEstListar(){
   F3D_ESTS=novo; rvNavRender();
 }
 async function f3dEstCarregar(arq, estId){
-  const { data:e }=await sb.from('cde_ifc_estudo_auria').select('id,arquivo_id,nome,status').eq('id', estId).maybeSingle();
+  const { data:e }=await sb.from('cde_ifc_estudo_auria').select('id,arquivo_id,nome,status,compartilhado').eq('id', estId).maybeSingle();
   if(!e || e.arquivo_id!==arq) return null;
   const { data:ls, error }=await sb.from('cde_ifc_operacao_auria').select('ordem,op,tela').eq('estudo_id', estId).order('ordem');
   if(error) throw error;
   const ops=(ls||[]).filter(l=>l&&l.op).map(l=>{ const o={ ...(l.tela||{}), ...(l.op.op==='mover_origem'?l.op:{}), op:l.op.op, ordem:l.ordem, _c:l.op }; delete o.ini; delete o.fim; return o; });
-  return { id:e.id, nome:e.nome, status:e.status, n:ops.length, ops };
+  return { id:e.id, nome:e.nome, status:e.status, compartilhado:e.compartilhado, n:ops.length, ops };
 }
 function f3dEstAtivo(arq){ return !!(F3D_EST[arq] && F3D && (F3D.modelos||[]).some(x=>x.arquivoId===arq && x.estudo && x.estudo.id)); }
 function f3dEstChip(arq){ const n=(F3D_ESTS[arq]||[]).length; return n?`<span class="rvEstN" title="${n} estudo${n>1?'s':''} deste modelo · com o modelo aberto, botão direito → Ver estudo">◇ ${n}</span>`:''; }
@@ -8052,14 +8055,57 @@ async function f3dEstDoLink(arq, estId){
   let e=null; try{ e=await f3dEstCarregar(arq, estId); }catch(err){ console.warn('estudo do link:', err); }
   if(e) F3D_EST[arq]=e; else setTimeout(()=>rvAviso('O estudo do link não está disponível para você; abriu o modelo do projetista.'), 800);
 }
-// Apontamento em peça de modelo em estudo: recusado até a E3 (a peça pode ter mudado
-// de lugar, sido apagada ou nem existir na revisão do projetista).
-function f3dEstBloq(m){
-  if(!m || !m.estudo || !m.estudo.id) return false;
-  const d=$('f3dDica'), t='Este modelo está mostrando o estudo “'+m.estudo.nome+'”, que não é revisão. Para apontar, volte ao Modelo do projetista (botão direito no item do modelo). Peças dos outros modelos seguem normais.';
-  if(d){ d.textContent=t; d.style.display='block'; clearTimeout(f3dEstBloq._t); f3dEstBloq._t=setTimeout(()=>{ if(d.textContent===t) d.style.display='none'; }, 7000); }
-  rvAviso('Apontamento só no modelo do projetista (este está em estudo).');
-  return true;
+// Apontamento em peça de modelo em estudo (E3b): liberado e LIGADO ao estudo. O pin guarda
+// est (id do estudo) e guid (GlobalId da peça: a peça criada pelo estudo não tem localId fixo).
+// O nome do estudo NÃO vai no pin (apontamento Público aparece no QR); a tela busca pelo id.
+// Se o projetista ainda não vê o estudo, avisa antes e compartilha (só leitura) ao salvar.
+function f3dEstComp(md){ const a=md&&md.arquivoId, id=md&&md.estudo&&md.estudo.id; const l=(F3D_ESTS[a]||[]).find(e=>e.id===id); return !!((l&&l.compartilhado)||(F3D_EST[a]&&F3D_EST[a].id===id&&F3D_EST[a].compartilhado)); }
+async function f3dEstNega(...mods){   // true = a pessoa desistiu
+  const L=[...new Map(mods.filter(m=>m&&m.estudo&&m.estudo.id).map(m=>[m.estudo.id,m])).values()]; if(!L.length || APP_PJ) return false;
+  const falta=L.filter(m=>!f3dEstComp(m)); if(!falta.length) return false;
+  const nm=L.map(m=>'“'+m.estudo.nome+'”').join(' e ');
+  return !(await rvDialogo('Apontamento em estudo', 'Este apontamento vai junto com o estudo '+nm+'. O projetista ainda não vê este estudo: ao salvar, ele passa a ver (só leitura).\nSe a visibilidade ficar em Coordenação, o estudo continua só com a coordenação.', [['c','Cancelar'],['s','Continuar']]));
+}
+function f3dEstNoPin(pt, md){
+  if(!pt || !md || !md.estudo || !md.estudo.id) return pt;
+  pt.est=md.estudo.id; F3D_ESTN[pt.est]={ id:pt.est, nome:md.estudo.nome, status:md.estudo.status||'ativo', arq:md.arquivoId };
+  f3dEstGuid(pt); return pt;
+}
+async function f3dEstGuid(pt){
+  if(!pt || !pt.est || pt.guid || pt.localId==null || !F3D || !B3) return;
+  const mi=F3D.modelos.findIndex(x=>x.arquivoId===pt.cde_arquivo_id && x.estudo && x.estudo.id===pt.est); if(mi<0) return;
+  try{ const g=await B3.guids4D(F3D, mi, [pt.localId]); if(g&&g[0]) pt.guid=g[0]; }catch(e){ console.warn('guid do pin:', e); }
+}
+// Nomes dos estudos citados nos pins (a RLS só devolve os que este login pode ver).
+let F3D_ESTN={};
+function _estDosPins(a){ const r=new Map(); ((a&&a.pontos_json)||[]).forEach(p=>{ if(!p||!p.k3d) return; if(p.est) r.set(p.est,p.cde_arquivo_id); if(p.est_b&&p.est_b.est) r.set(p.est_b.est,p.est_b.arq); }); return r; }
+async function f3dEstNomes(){
+  const ids=[...new Set(APTS.flatMap(a=>[..._estDosPins(a).keys()]))].filter(i=>!F3D_ESTN[i]); if(!ids.length) return;
+  try{ const { data }=await sb.from('cde_ifc_estudo_auria').select('id,nome,status,arquivo_id').in('id',ids); (data||[]).forEach(e=>{ F3D_ESTN[e.id]={ id:e.id, nome:e.nome, status:e.status, arq:e.arquivo_id }; }); }catch(e){ console.warn('estudos dos pins:', e); }
+}
+function _aptEstTag(a){
+  return [..._estDosPins(a).keys()].map(id=>{ const e=F3D_ESTN[id]; return `<span class="est4" title="${_escA(e?'Sobre o estudo “'+e.nome+'”'+(e.status==='arquivado'?' (arquivado)':'')+' — não é revisão':'Sobre um estudo do modelo')}">◇ ${esc(e?e.nome:'estudo')}</span>`; }).join('');
+}
+async function f3dEstCompartilhar(a){   // depois de salvar
+  const ids=[..._estDosPins(a).keys()]; if(!ids.length || APP_PJ || a.visibilidade==='Coordenação') return;
+  const r=await sb.rpc('ifc_estudo_compartilhar_apt',{ p_emp:EMP.id, p_apt:a.id });
+  if(r.error){ console.warn('compartilhar estudo:', r.error); setTimeout(()=>rvAviso('Apontamento salvo, mas o estudo não foi compartilhado com o projetista: '+(r.error.message||'')), 300); return; }
+  (r.data||[]).forEach(id=>{ Object.values(F3D_ESTS).flat().forEach(e=>{ if(e.id===id) e.compartilhado=true; }); Object.values(F3D_EST).forEach(e=>{ if(e.id===id) e.compartilhado=true; }); });
+}
+// Antes de ir ao pin: põe no 3D o estudo a que o apontamento está ligado. Arquivado ou sem
+// acesso → modelo do projetista, com aviso (E3-5).
+async function f3dEstDoApt(a){
+  let aviso='';
+  for(const [id,arq] of _estDosPins(a)){
+    if(!arq) continue;
+    let e=null; try{ e=await f3dEstCarregar(arq, id); }catch(err){ console.warn('estudo do apontamento:', err); }
+    if(e && e.status!=='ativo'){ aviso='O estudo deste apontamento (“'+e.nome+'”) foi arquivado; abriu o modelo do projetista.'; e=null; }
+    else if(!e) aviso='O estudo deste apontamento não está disponível para você; abriu o modelo do projetista.';
+    const aberto=F3D && (F3D.modelos||[]).find(x=>x.arquivoId===arq);
+    if(aberto) await f3dEstTrocar(arq, e?e.id:null);
+    else if(e) F3D_EST[arq]=e; else delete F3D_EST[arq];
+  }
+  return aviso;
 }
 // Comparador: com o modelo em estudo, a 1ª opção é o próprio modelo do projetista (antes × depois).
 function rvCmpLista(m){
@@ -10290,9 +10336,9 @@ async function f3dClique(ev){
   // faziam isso; este, o de Fragments, nunca fez — e por isso não havia como
   // pôr mais de um pin no mesmo apontamento 3D. Remover já funcionava
   // (f3dPinClick), só faltava acrescentar.
-  if(((PIN_EDIT && APT_EDIT) || F3D_APONTAR) && f3dEstBloq(m)) return;
+  if(((PIN_EDIT && APT_EDIT) || F3D_APONTAR) && await f3dEstNega(m)) return;
   if(PIN_EDIT && APT_EDIT){
-    (APT_EDIT.pontos_json=APT_EDIT.pontos_json||[]).push(f3dPonto(hit, m));
+    (APT_EDIT.pontos_json=APT_EDIT.pontos_json||[]).push(f3dEstNoPin(f3dPonto(hit, m), m));
     renderPinsList(); f3dPinsRefresh();
     return;
   }
@@ -10889,11 +10935,12 @@ async function f3dClashApontar(ev, i){
   if(ev){ ev.stopPropagation(); }
   const p=CLASH_PARES[i]; if(!p||!F3D||!B3) return;
   const m=F3D.modelos[p.aMi]; if(!m){ return; }
-  if(f3dEstBloq(m) || f3dEstBloq(F3D.modelos[p.bMi])) return;
+  const mb=F3D.modelos[p.bMi]; if(await f3dEstNega(m, mb)) return;
   const c=await B3.pontoClash(F3D, p.aMi, p.aId, p.bMi, p.bId); if(!c) return;
   try{ await B3.mostrarClash(F3D, {[p.aMi]:[p.aId]}, {[p.bMi]:[p.bId]}); }catch(_){}   // print nasce com o conflito
   f3dBotaoVoltar(true);
   const pt={ k3d:1, x:c.x, y:c.y, z:c.z, cde_arquivo_id:m.arquivoId, cde_doc:m.documentoId, cde_rev:m.revisaoId, localId:p.aId, mdisc:m.disciplina||m.nome||'' };
+  if(mb && mb!==m && mb.estudo && mb.estudo.id){ pt.est_b={ arq:mb.arquivoId, est:mb.estudo.id }; F3D_ESTN[mb.estudo.id]={ id:mb.estudo.id, nome:mb.estudo.nome, status:'ativo', arq:mb.arquivoId }; }   // o conflito só existe com o estudo do outro modelo
   f3dNovoApontamento(pt, m);
   APT_EDIT.titulo='Conflito: '+p.aNome+' × '+p.bNome;
   APT_EDIT.descricao='Interferência entre "'+p.aNome+'" e "'+p.bNome+'" (verificação de conflitos — caixa envolvente).';
@@ -11058,7 +11105,7 @@ async function rvCmpCarregarRevs(m){
 async function f3dRevApontar(i){
   const g=RV_CMP&&RV_CMP.grupos[i]; if(!g||!F3D||!B3) return;
   const md=F3D.modelos[RV_CMP.mi]; if(!md) return;
-  if(f3dEstBloq(md)) return;
+  if(await f3dEstNega(md)) return;
   await B3.mostrarGrupoRev(F3D, RV_CMP.mi, g); f3dBotaoVoltar(true);
   const b=g.box||{x0:0,x1:0,y0:0,y1:0,z0:0,z1:0};
   const pt={ k3d:1, x:(b.x0+b.x1)/2, y:(b.y0+b.y1)/2, z:(b.z0+b.z1)/2, cde_arquivo_id:md.arquivoId, cde_doc:md.documentoId, cde_rev:md.revisaoId, localId:g.idsN[0], mdisc:md.disciplina||md.nome||'' };
@@ -11072,7 +11119,7 @@ async function f3dRevApontar(i){
 async function f3dPdgApontar(i){
   const m=PDG_MANCHAS[i]; if(!m||!F3D||!B3) return;
   const o=m.obst[0]; const md=o&&F3D.modelos[o.mi]; if(!md) return;
-  if(f3dEstBloq(md)) return;
+  if(await f3dEstNega(md)) return;
   await B3.mostrarManchaPd(F3D, m); f3dBotaoVoltar(true);
   const pt={ k3d:1, x:m.pt.x, y:m.piso+m.min/2, z:m.pt.z, cde_arquivo_id:md.arquivoId, cde_doc:md.documentoId, cde_rev:md.revisaoId, localId:o.id, mdisc:md.disciplina||md.nome||'' };
   f3dNovoApontamento(pt, md);
@@ -11165,7 +11212,7 @@ async function f3dPdApontar(ev, i){
   if(ev){ ev.stopPropagation(); }
   const a=PD_ACHADOS[i]; if(!a||!F3D||!B3) return;
   const m=F3D.modelos[a.mi]; if(!m) return;
-  if(f3dEstBloq(m)) return;
+  if(await f3dEstNega(m)) return;
   await B3.zoomPeDireito(F3D, a.mi, a.id);
   const pt={ k3d:1, x:a.x, y:(a.piso+a.botY)/2, z:a.z, cde_arquivo_id:m.arquivoId, cde_doc:m.documentoId, cde_rev:m.revisaoId, localId:a.id, mdisc:m.disciplina||m.nome||'' };
   f3dNovoApontamento(pt, m);
@@ -11404,7 +11451,7 @@ async function f3dAchadoViraApontamento(i){
     }
   }catch(_){}
   if(!pt){ alert('Não consegui localizar as peças para marcar o ponto.'); return; }
-  if(f3dEstBloq(a.modelo)) return;
+  if(await f3dEstNega(a.modelo)) return;
   f3dNovoApontamento(pt, a.modelo);
   // Preenche o que a regra já sabe — quem revisa só confirma e define o prazo.
   APT_EDIT.titulo = a.titulo;
@@ -12388,7 +12435,7 @@ function renderPinsList(){
   const pts=(APT_EDIT&&APT_EDIT.pontos_json)||[];
   $('apPinsList').innerHTML = pts.length
     ? pts.map((pt,i)=>`<span style="display:inline-flex;align-items:center;gap:5px;background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:2px 6px 2px 10px;margin:0 5px 5px 0;font-size:11px">
-        ${pt.k3d?('🧊 3D · '+esc(pt.mdisc||'modelo')):('📍 pág. '+(pt.pg||1))}${pt.k3d?'':_pinPranchaSel(pt,i)}
+        ${pt.k3d?('🧊 3D · '+esc(pt.mdisc||'modelo')+(pt.est?' · <span style="color:var(--rvLar)">◇ '+esc((F3D_ESTN[pt.est]||{}).nome||'estudo')+'</span>':'')):('📍 pág. '+(pt.pg||1))}${pt.k3d?'':_pinPranchaSel(pt,i)}
         <button class="btn-sec" style="padding:1px 6px;font-size:11px;border-radius:10px" onclick="removerPinApt(${i})">✕</button></span>`).join('')
     : '<span style="font-size:11px;color:var(--mut)">Nenhum pin. Ligue “Editar pins” e clique na prancha ou no modelo 3D.</span>';
   if(APT_EDIT && !APT_EDIT._novo){
@@ -12442,9 +12489,12 @@ async function f3dModeloDaDisciplina(disc){
   return cands[ords.indexOf(topo)] || cands[0];   // etapa mais avançada (EX antes de PE)
 }
 async function f3dIrAoPin(pt){
-  if(!F3D || !pt || pt.localId==null) return;
+  if(!F3D || !pt || (pt.localId==null && !pt.guid)) return;
   const mi=F3D.modelos.findIndex(m=>m.arquivoId===pt.cde_arquivo_id); if(mi<0) return;
-  try{ await B3.enquadrarIds(F3D, {[mi]:[pt.localId]}); }catch(e){ console.warn('ir ao pin:', e); }
+  let id=pt.localId;
+  if(pt.est && pt.guid){ const r=await B3.idsDeGuids4D(F3D, mi, [pt.guid]); if(r&&r.length) id=r[0]; else { const md=F3D.modelos[mi]; if(md.estudo&&md.estudo.id) id=null; } }   // E3b: peça criada pelo estudo → acha pelo GlobalId
+  if(id==null){ rvAviso('A peça deste apontamento não está mais no modelo.'); return; }
+  try{ await B3.enquadrarIds(F3D, {[mi]:[id]}); }catch(e){ console.warn('ir ao pin:', e); }
 }
 async function apVerNoModelo(){
   const a=APT_EDIT; if(!a) return;
@@ -12452,8 +12502,10 @@ async function apVerNoModelo(){
   let ids=[...new Set(p3.map(p=>p.cde_arquivo_id))];
   if(!ids.length){ const m=await f3dModeloDaDisciplina(a.disciplina); if(m) ids=[m.arquivoId]; }
   if(!ids.length){ alert('Não há modelo 3D convertido desta disciplina no CDE.'); return; }
+  const estAv=await f3dEstDoApt(a); [..._estDosPins(a).values()].forEach(x=>{ if(x && !ids.includes(x)) ids.push(x); });   // E3b
   const ok=await f3dGarantirModelos(ids);
   if(!ok){ alert('Não consegui carregar o modelo deste apontamento.'); return; }
+  if(estAv) rvAviso(estAv);
   if(APT_EDIT!==a) return;
   if(p3.length) await f3dIrAoPin(p3[0]);
   else if(!APP_RO) setPinEdit(true);   // sem pin ainda: já deixa pronto para marcar
@@ -12736,7 +12788,7 @@ async function salvarApt(){
   if(APP_RO){ roAviso(); return; }
   if(!APT_EDIT) return;
   const a=APT_EDIT;
-  const antes={ status:a.status, prioridade:a.prioridade, titulo:a.titulo };
+  const antes={ status:a.status, prioridade:a.prioridade, titulo:a.titulo, visibilidade:a._novo?'':a.visibilidade };
   a.titulo=$('apTitulo').value.trim();
   a.descricao=$('apDesc').value.trim();
   a.tipo=$('apTipo').value; a.prioridade=$('apPrio').value;
@@ -12773,9 +12825,12 @@ async function salvarApt(){
     if(antes.prioridade!==a.prioridade) logAdd('Criticidade alterada para "'+(a.prioridade||'—')+'".');
     if(antes.titulo!==a.titulo) logAdd('Título editado.');
   }
+  if(a.visibilidade==='Público' && _estDosPins(a).size && antes.visibilidade!=='Público'
+     && !(await rvDialogo('Apontamento em estudo','Este apontamento é sobre um estudo, que não é revisão. Público aparece também para a obra. Para mostrar só aos projetistas, use Projeto.',[['c','Voltar'],['s','Salvar como Público']]))) return;
   const btn=$('apSalvar'); btn.disabled=true; btn.textContent='Salvando…';
   try{ f3dDica(''); }catch(_){}   // "clique no modelo… e depois Salvar" não vale mais
   try{
+    for(const p of (a.pontos_json||[])) await f3dEstGuid(p);   // E3b
     const imgs=await subirImgsPendentes(a.id);
     const anexos=await subirAnexosPendentes(a.id);
     const px=calcPrazos(a.participantes);
@@ -12837,6 +12892,7 @@ async function salvarApt(){
     if(a._diario && a._novo){ try{ const rv=a._diario.ata
         ? await sb.rpc('diario_ata_vincular_apt',{ p_ata:a._diario.ata, p_item:a._diario.item, p_apt:a.id })
         : await sb.rpc('diario_vincular_apt',{ p_item:a._diario.id, p_apt:a.id }); if(rv.error) console.warn('diário:',rv.error); }catch(_){} }
+    await f3dEstCompartilhar(a);   // E3b: o projetista passa a ver o estudo do apontamento
     const _vAb=(antes.status!=='Resolvido' && a.status==='Resolvido') ? _vincAbertos(a) : [];   // 113 F4
     fecharApt();
     await carregarApts(); peerCall('__peerRecarregar');
@@ -13117,7 +13173,7 @@ function aptCard4(a,o){
   const vin=vs.length?`<span class="vch4" title="${_escA('Vinculado a: '+vs.map(x=>x.id+' ('+(x.status||'—')+')').join(', '))}">${_icH('vinculo',10)}${vs.length}</span>`:'';
   const nesta=(o.badge && _aptNesta(a))?`<span class="npr4" title="Tem marcação nesta prancha">${_icH('pin',11)}</span>`:'';
   const selos=elo+vin+nesta+cvSelo(a);
-  const l3=`<div class="l3">${loc}${_aptDiscTags(a)}${stx}${selos?'<span class="ml4"></span>'+selos:''}</div>`;
+  const l3=`<div class="l3">${loc}${_aptDiscTags(a)}${_aptEstTag(a)}${stx}${selos?'<span class="ml4"></span>'+selos:''}</div>`;
   // Coluna da direita: dias + criticidade (R5-7 Q1)
   const ck=({'Severa':'sev','Importante':'imp','Observação':'obs'})[crit];
   const cr=crit?`<span class="cr5 ${ck}" title="Criticidade: ${crit}">${crit.toUpperCase()}</span>`:'<span class="cr5 nd" title="Criticidade não definida">SEM CRIT.</span>';
@@ -13253,7 +13309,7 @@ async function irParaApt(i){
   const a=APTS[i]; if(!a) return;
   const p3=(a.pontos_json||[]).find(pt=>pt.k3d);
   if(p3){                                   // apontamento 3D → abre o MODELO
-    if(p3.cde_arquivo_id){ try{ await f3dModo(true, [p3.cde_arquivo_id]); }catch(e){ console.warn('irParaApt 3D:', e.message||e); } }
+    if(p3.cde_arquivo_id){ try{ const av=await f3dEstDoApt(a); await f3dModo(true, [...new Set([p3.cde_arquivo_id, ..._estDosPins(a).values()])]); if(av) rvAviso(av); }catch(e){ console.warn('irParaApt 3D:', e.message||e); } }
     else if(p3.model){ if(!BIM_ON){ try{ await bimToggle(); }catch(_){}; try{ bimEnsure(p3.model); }catch(_){} } else { try{ bimEnsure(p3.model); }catch(_){} } }
     return;
   }
