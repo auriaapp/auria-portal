@@ -18,6 +18,7 @@
 -->
 <script src="auria_busy.js"></script>
 <script src="auria_estudo_link.js?v=2026-12-20e3"></script>
+<script src="auria_estudo_levar.js?v=2026-12-21e3c"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script type="importmap">
 {"imports":{
@@ -282,7 +283,7 @@ const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsI
 const sb = window.supabase.createClient(SUPA_URL, SUPA_KEY);
 </script>
 <script type="module">
-const B3 = await import('./bim3d.js?v=2026-12-13e2');
+const B3 = await import('./bim3d.js?v=2026-12-21e3c');
 const $ = (id)=>document.getElementById(id);
 const esc = (s)=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -368,8 +369,9 @@ function opsSalvar(){ seloOps(); }
 function opDoBanco(l){
   const o={ ...(l.tela||{}), ...(l.op.op==='mover_origem'?l.op:{}), op:l.op.op, ordem:l.ordem, autor:l.autor, autor_nome:l.autor_nome,
     ts:Date.parse(l.criado_em), geracao_id:l.geracao_id, _c:l.op };
-  delete o.ini; delete o.fim; return o;
+  delete o.ini; delete o.fim; if(levFalhou(o)) o._falhou=true; return o;
 }
+const levFalhou=(o)=>!!(o.levado && o.levado.sit==='falhou');   // E3c: veio de outra revisão e não se aplicou nesta
 function opTela(op){ const { ini, fim, _c, ts, ordem, autor, autor_nome, geracao_id, _falhou, ...t }=op; return t; }
 // E1: as mudanças pertencem a um ESTUDO (vários por arquivo). O aberto vem da URL (&estudo=,
 // 0 = modelo do projetista), senão o último usado neste navegador, senão o 1º ativo.
@@ -399,7 +401,27 @@ async function opsCarregar(){
     if(!ED.congelado && e.status!=='ativo') ED.congelado={ arquivado:true };
   }
   if(ED.leitura) ED.congelado={ leitura:true };
+  else await levLer();
 }
+// E3c: levar estudo para revisão mais nova. ED.nova = revisão mais nova deste documento com 3D;
+// ED.antes = estudos ativos de revisões anteriores que podem vir para esta.
+async function levLer(){
+  ED.nova=null; ED.antes=[]; if(!window.AuriaEstLevar) return;
+  try{
+    const { todas, prontas }=await AuriaEstLevar.revisoes(sb,[ED.doc.id]), eu=prontas.find(r=>r.arq===ED.arq.id), n=prontas[0]; if(!eu) return;
+    if(n && new Date(n.recebido_em)>new Date(eu.recebido_em)){ ED.nova=n;
+      ED.nova.linha=new Set(); for(let r=todas.find(x=>x.id===n.id); r && !ED.nova.linha.has(r.id); r=todas.find(x=>x.id===r.deriva_de)) ED.nova.linha.add(r.id); }
+    ED.antes=(await AuriaEstLevar.anteriores({ sb, emp:ED.doc.empreendimento_id, alvos:[{ arq:ED.arq.id, doc:ED.doc.id }] }))[ED.arq.id]||[];
+  }catch(e){ console.warn('levar estudo:', e); }
+}
+const levJaEsta=()=>!!ED.nova && ED.ger.some(g=>g.tipo!=='estudo' && g.status!=='erro' && ED.nova.linha.has(g.revisao_id));
+window.estLevar = function(id){ if(ED._ocupado){ dica('Aguarde a mudança em andamento.'); return; }
+  if(ED.est || !ED.mod){ location.href=urlEstudo('0')+'&levar='+encodeURIComponent(id); return; }   // confere sobre o modelo do projetista
+  AuriaEstLevar.abrir({ sb, B3, V:ED.V, mi:0, arq:ED.arq.id, emp:ED.doc.empreendimento_id, rev:ED.rev.revisao, estudoId:id, url:cdeUrl, pronto:(r)=>{
+    try{ sessionStorage.setItem('auria_levado', AuriaEstLevar.resumo(r)); }catch(_){} estAbrir(r.id); } });
+};
+window.estLevarNova = function(){ if(!ED.est || !ED.nova) return; if(ED._ocupado){ dica('Aguarde a mudança em andamento.'); return; }
+  location.href='editor_ifc.html?arq='+encodeURIComponent(ED.nova.arq)+'&estudo=0&levar='+encodeURIComponent(ED.est.id); };
 // editar sem estudo aberto: o 1º estudo do arquivo nasce "Principal"; havendo outros, pede o nome
 async function estGarantir(){
   const ativos=ED.estudos.filter(e=>e.status==='ativo');
@@ -1393,6 +1415,21 @@ function opTexto(o){
   if(o.op==='mover_origem') return { b:'Levar ao marco', i:`ΔX ${fmtD(o.dx)} · ΔY ${fmtD(o.dy)} · ΔZ ${fmtD(o.dz)} m${o.rot_graus?` · giro ${fmt(o.rot_graus,4)}°`:''}` };
   return { b:o.rot||'Edição de dados', i:`${(o.n||0).toLocaleString('pt-BR')} peça${o.n===1?'':'s'}${o.sel?' · '+o.sel:''}${o.psetsNovos?` · ${o.psetsNovos} conjunto${o.psetsNovos>1?'s':''} novo${o.psetsNovos>1?'s':''}`:''}` };
 }
+// E3c: de onde a mudança veio e o que não foi achado na revisão nova
+const levSemPav=(o)=>o.op==='prisma' && !!(o.levado && o.levado.aviso);   // prisma levado cujo pavimento não existe aqui
+function levTexto(o){ const L=o.levado; if(!L) return '';
+  const u=o.op==='duplicar'?'peças de origem':'peças', q=L.sit==='falhou' ? 'nenhuma peça existe na '+ED.rev.revisao+': não se aplica' : L.sit==='parcial'&&o.op!=='apagar' ? 'parte das '+u+' não existe na '+ED.rev.revisao : '';
+  return `<i${q||L.aviso?' style="color:var(--lar)"':''}>${q||L.aviso?'⚠ ':''}veio da ${esc(L.de||'')}${q?' · '+esc(q):''}${L.aviso?' · '+esc(L.aviso):''}</i>`; }
+window.levApagar = async function(i){ const op=ED.ops[i]; if(!op || !(levFalhou(op)||levSemPav(op)) || ED._ocupado || ED.congelado) return;
+  if(!confirm('Apagar esta mudança do estudo?'+(levFalhou(op)?' Ela não se aplica na '+ED.rev.revisao+'.':'')+' O estudo original, arquivado, continua com ela.')) return;
+  ocupado(true);
+  try{
+    const { error } = await sb.rpc('ifc_estudo_op_tirar', { p_estudo:ED.est.id, p_ordem:op.ordem });
+    if(error){ dica('Não apagou: '+error.message, 8000); return; }
+    if(!levFalhou(op)){ try{ sessionStorage.setItem('auria_levado','Mudança apagada do estudo.'); }catch(_){} location.reload(); return; }   // sai do 3D: reaplica do zero
+    ED.ops.splice(i,1); ED.ops.forEach((o,k)=>{ o.ordem=k+1; }); ED.refazer.length=0; opsSalvar(); dica('Mudança apagada do estudo.');
+  } finally{ ocupado(false); }
+  redesenharTudo(); };
 function histHtml(){
   const L=ED.ops, R=ED.refazer, G=ED.congelado, uM=L.map(o=>o.op).lastIndexOf('mover_origem');
   let h=`<div class="lb">🕘 Histórico <span>${ED.est?'◇ '+esc(ED.est.nome):'sem estudo'} · ${esc(ED.rev?ED.rev.revisao:'')}</span></div>`;
@@ -1401,9 +1438,10 @@ function histHtml(){
   for(let i=L.length-1;i>=0;i--){ const o=L[i], t=opTexto(o), ult=i===L.length-1, sub=o.op==='mover_origem'&&i!==uM;
     const quem=o.autor_nome?`<span class="aut">${esc(o.autor_nome)}</span> · `:'';
     const bt=G ? '<span></span>'
+      : levFalhou(o)||levSemPav(o) ? `<button class="ac" onclick="event.stopPropagation();levApagar(${i})" title="${levFalhou(o)?'Não muda nada nesta revisão: apague, ou refaça a mudança':'Sem o pavimento, o IFC não gera: apague e refaça o prisma'}" ${ED._ocupado?'disabled':''}>✕ apagar</button>`
       : ult ? (podeDesfazer(o)?`<button class="ac" onclick="event.stopPropagation();desfazer()" ${ED._ocupado?'disabled':''}>↶ desfazer</button>`:`<span class="ac" title="Só quem fez a mudança, ou o coordenador, pode desfazê-la">só ${esc(o.autor_nome||'o autor')} desfaz</span>`)
       : `<button class="ac" onclick="event.stopPropagation();voltarAte(${i})" ${ED._ocupado?'disabled':''}>↶ voltar até aqui</button>`;
-    h+=`<div class="op${sub?' subst':''}" onclick="histVer(${i})" title="${o.op!=='mover_origem'&&o.op!=='apagar'?'Clique para selecionar as peças desta mudança':''}"><div><b><span class="n">${i+1}</span>${esc(t.b)}${sub?' <small>(substituída pela mais nova)</small>':''}</b><i>${esc(t.i)}${o._falhou?' · ⚠ não reaplicada na prévia':''}</i><i>${quem}${hora(o.ts)}</i></div>${bt}</div>`; }
+    h+=`<div class="op${sub?' subst':''}" onclick="histVer(${i})" title="${o.op!=='mover_origem'&&o.op!=='apagar'?'Clique para selecionar as peças desta mudança':''}"><div><b><span class="n">${i+1}</span>${esc(t.b)}${sub?' <small>(substituída pela mais nova)</small>':''}</b><i>${esc(t.i)}${levFalhou(o)?'':o._falhou?' · ⚠ não reaplicada na prévia':''}</i>${levTexto(o)}<i>${quem}${hora(o.ts)}</i></div>${bt}</div>`; }
   for(let j=R.length-1;j>=0;j--){ const t=opTexto(R[j]), topo=j===R.length-1;
     h+=`<div class="op desf"><div><b>${esc(t.b)}</b><i>desfeita</i></div>${topo&&!G?`<button class="ac" onclick="event.stopPropagation();refazer()">↷ refazer</button>`:'<span></span>'}</div>`; }
   if(!ED.leitura) h+=`<div class="nota">O que aparece é uma prévia: o arquivo do projetista não muda. Quem abre este estudo vê as mesmas mudanças, com o nome de quem fez. Desfazer só a última, e só quem a fez ou o coordenador.${coord()?'':' A saída "Nova revisão no CDE" é do coordenador.'}</div>`;
@@ -1473,7 +1511,7 @@ window.verHistorico = function(){ if(ED.modo!=='sel') modo('sel'); else recolher
 // reaplica as do banco, em ordem. A que falhar na prévia continua no histórico (o
 // servidor aplica pelo GlobalId, não depende da prévia).
 async function reaplicarDados(){
-  const dados=ED.ops.filter(o=>o.op!=='mover_origem'); if(!dados.length) return;
+  const dados=ED.ops.filter(o=>o.op!=='mover_origem' && !levFalhou(o)); if(!dados.length) return;
   ocupado(true); let ok=0, falhas=0;
   const mapa=new Map(), tr=(ids)=>(ids||[]).map(i=>mapa.has(i)?mapa.get(i):i);   // peças criadas: id da prévia pode mudar
   for(const op of dados){
@@ -1687,6 +1725,7 @@ function painelEst(){
   h+=`<div class="est${!E?' on':''}" ${E?`onclick="estAbrir('0')" title="Ver o modelo como o projetista entregou"`:''}><b>Modelo do projetista</b><span class="tagE">${esc(ED.rev.revisao)}</span><i>como o projetista entregou, sem mudanças</i></div>`;
   h+=at.map(card).join('');
   if(!ED.leitura) h+=`<div class="acoes"><button class="bt" onclick="estNovo()" ${at.length>=10?'disabled title="Limite de 10 estudos ativos: arquive um"':''}>＋ Novo estudo</button>${E?`<button class="bt" onclick="estCopiar()" ${at.length>=10?'disabled':''} title="Novo estudo com as mesmas mudanças deste">⧉ Copiar este</button>`:''}</div>`;
+  if((ED.antes||[]).length) h+=`<div class="lb" style="margin-top:12px">De revisões anteriores</div>`+ED.antes.map(e=>`<div class="est" onclick="window.open('editor_ifc.html?arq=${e.arq}&estudo=${e.id}','_blank')" title="Ver na ${esc(e.rev)} (aba nova)"><b>${esc(e.nome)}</b><span class="tagE">${esc(e.rev)}</span><i>${esc(e.criado_nome||'')} · ${e.n} mudança${e.n===1?'':'s'}</i>${e.criado_por===ED.user.id||coord()?`<div class="acoes" style="grid-column:1/-1;margin-top:2px"><button class="bt" onclick="event.stopPropagation();estLevar('${e.id}')">↳ Levar para a ${esc(ED.rev.revisao)}…</button></div>`:''}</div>`).join('');
   if(arq.length) h+=`<details style="margin-top:8px" ${E&&E.status!=='ativo'?'open':''}><summary style="cursor:pointer;color:var(--mut)">Arquivados (${arq.length})</summary>${arq.map(card).join('')}</details>`;
   h+='</div>';
   if(E && !ED.leitura){
@@ -1698,6 +1737,7 @@ function painelEst(){
         ${E.compartilhado?'<button class="bt" onclick="estCopiarLink()" title="Link do estudo no Auria (pede login)">Copiar link</button>':''}
         <button class="bt" onclick="estVerNoApp()" title="Abre o App em aba nova com este modelo já no estudo, para federar com as outras disciplinas">Ver no App ↗</button>
         ${dono&&E.status==='ativo'&&ED.ops.length?'<button class="bt" onclick="estLinkExterno()" title="Link só leitura do estudo para quem não tem conta (consultor, projetista de fora): prazo, revogação e registro de cada abertura">🔗 Link sem conta…</button>':''}
+        ${dono&&E.status==='ativo'&&ED.ops.length&&ED.nova&&!levJaEsta()?`<button class="bt" onclick="estLevarNova()" title="Confere as mudanças na ${esc(ED.nova.revisao)} e cria a cópia lá">↳ Levar para a ${esc(ED.nova.revisao)}…</button>`:''}
         ${dono?`<button class="bt" onclick="estRenomear()">Renomear</button><button class="bt" onclick="estArquivar(${E.status==='ativo'})">${E.status==='ativo'?'Arquivar':'Reativar'}</button>`:''}
         <button class="bt p" onclick="gerarAbrir()" ${!ED.ops.length||trava||ED._ocupado?'disabled':''} title="${trava?esc(txtCongelado()):(!ED.ops.length?'Nenhuma mudança para gerar':'')}">⬇ Gerar IFC…</button>
       </div>
@@ -1840,6 +1880,9 @@ async function iniciar(){
   if(ED.ops.length) aplicarPrevia(); else desenharMarcos();
   window._ED=ED;   // depuração
   if(ED.leitura){ limparMarcos(); dica(ED.est?`Estudo “${ED.est.nome}” aberto, só para ver. Não é revisão.`:'Modelo do projetista, sem estudo.', 6000); return; }
+  { const lv=new URLSearchParams(location.search).get('levar'); let msg=''; try{ msg=sessionStorage.getItem('auria_levado')||''; sessionStorage.removeItem('auria_levado'); }catch(_){}
+    if(lv && !ED.est){ try{ history.replaceState(null,'',urlEstudo('0')); }catch(_){} modo('estudos'); dica('Modelo do projetista, sem estudo.'); estLevar(lv); return; }
+    if(msg){ modo('estudos'); dica(msg, 9000); return; } }
   dica(ED.marco ? 'Modelo aberto. Marque o M1 no mesmo ponto físico do marco.' : (coord()?'Modelo aberto. Cadastre o marco do empreendimento (do BEP) no painel.':'Modelo aberto. O marco do empreendimento ainda não foi cadastrado pelo coordenador.'), 6000);
 }
 iniciar().catch(e=>parar('Erro ao abrir o editor: '+esc(e.message||e)));

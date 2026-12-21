@@ -10,6 +10,7 @@
 <link rel="icon" type="image/png" href="favicon.png">
 <script src="auria_busy.js"></script>
 <script src="auria_estudo_link.js?v=2026-12-20e3"></script>
+<script src="auria_estudo_levar.js?v=2026-12-21e3c"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 <!-- Visualizador 3D dos modelos do CDE. O importmap existe para o Fragments e
@@ -7424,7 +7425,7 @@ function bim3d(){
   // até Ctrl+F5 nem sempre pega uma versão nova. Bumpar o `?v=` a cada
   // deploy do bim3d.js força o download. O valor bate com o comentário
   // "bim3d version" no topo do arquivo — trocar os dois juntos.
-  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-12-13e2').catch(e=>{ _bim3dMod=null; throw e; });
+  if(!_bim3dMod) _bim3dMod = import('./bim3d.js?v=2026-12-21e3c').catch(e=>{ _bim3dMod=null; throw e; });
   return _bim3dMod;
 }
 let B3=null;   // módulo já resolvido, para as chamadas síncronas dos botões
@@ -7993,6 +7994,8 @@ async function f3dPavSelChange(nome){
 //  do editor. Apontamento em peça de modelo em estudo fica ligado ao estudo (E3b).
 let F3D_EST={};     // arquivoId → { id, nome, status, n, ops } — estudo escolhido
 let F3D_ESTS={};    // arquivoId → [{ id, nome, compartilhado, n }] — ativos que este login vê
+let F3D_ESTA={};    // arquivoId → estudos ativos de revisões ANTERIORES, para levar (E3c)
+const f3dEstPodeLevar=()=>!APP_PJ && !APP_GER && !APP_RO && !!window.AuriaEstLevar;
 async function f3dEstListar(){
   const ids=[...new Set((RV_MODS||[]).map(m=>m.arquivoId).filter(Boolean))]; const novo={};
   if(ids.length){
@@ -8004,6 +8007,19 @@ async function f3dEstListar(){
     }catch(e){ console.warn('estudos:', e); }
   }
   F3D_ESTS=novo; rvNavRender();
+  if(!f3dEstPodeLevar() || !EMP) return;
+  const emp=EMP.id; let ant={};
+  try{ ant=await AuriaEstLevar.anteriores({ sb, emp, alvos:(RV_MODS||[]).map(m=>({ arq:m.arquivoId, doc:m.documentoId })) }); }catch(e){ console.warn('estudos de revisões anteriores:', e); }
+  if(EMP && EMP.id===emp){ F3D_ESTA=ant; rvNavRender(); }
+}
+// Levar um estudo para a revisão aberta (E3c): confere com o modelo do projetista na tela.
+async function f3dEstLevar(arq, e){
+  const acha=()=>F3D?(F3D.modelos||[]).findIndex(x=>x.arquivoId===arq):-1; if(acha()<0 || !B3) return;
+  if(F3D_EST[arq]) await f3dEstTrocar(arq, null);
+  const mi=acha(), m=RV_MODS.find(x=>x.arquivoId===arq)||{}; if(mi<0) return;
+  AuriaEstLevar.abrir({ sb, B3, V:F3D, mi, arq, emp:EMP.id, rev:m.revisao||F3D.modelos[mi].revisao, estudoId:e.id, url:p=>cdeSignedUrlApp(p,'r2'), pronto:async r=>{
+    await f3dEstListar(); try{ await carregarApts(); }catch(_){}
+    await f3dEstTrocar(arq, r.id); rvAviso(AuriaEstLevar.resumo(r)); } });
 }
 async function f3dEstCarregar(arq, estId){
   const { data:e }=await sb.from('cde_ifc_estudo_auria').select('id,arquivo_id,nome,status,compartilhado').eq('id', estId).maybeSingle();
@@ -8014,7 +8030,7 @@ async function f3dEstCarregar(arq, estId){
   return { id:e.id, nome:e.nome, status:e.status, compartilhado:e.compartilhado, n:ops.length, ops };
 }
 function f3dEstAtivo(arq){ return !!(F3D_EST[arq] && F3D && (F3D.modelos||[]).some(x=>x.arquivoId===arq && x.estudo && x.estudo.id)); }
-function f3dEstChip(arq){ const n=(F3D_ESTS[arq]||[]).length; return n?`<span class="rvEstN" title="${n} estudo${n>1?'s':''} deste modelo · com o modelo aberto: ⋮ do card em Em análise → Ver estudo">◇ ${n}</span>`:''; }
+function f3dEstChip(arq){ const k=(F3D_ESTA[arq]||[]).length, n=(F3D_ESTS[arq]||[]).length+k; return n?`<span class="rvEstN" title="${n} estudo${n>1?'s':''} deste modelo${k?' ('+k+' de revisão anterior)':''} · com o modelo aberto: ⋮ do card em Em análise → Ver estudo">◇ ${n}</span>`:''; }
 function f3dEstLinha(arq){ const e=F3D_EST[arq]; return (e && f3dEstAtivo(arq)) ? `<span class="rvEstL" title="Estudo aberto no 3D: não é revisão">◇ ${esc(e.nome)} · ${e.n} mudança${e.n===1?'':'s'}</span>` : ''; }
 function f3dEstMarca(){
   const el=$('f3dMarcaEst'); if(!el) return;
@@ -8032,6 +8048,12 @@ function f3dEstMenu(alvo, arq){
     .concat(L.map(e=>({ ic:e.id===cur?'✓':'◇', t:esc(e.nome)+' · '+e.n+' mudança'+(e.n===1?'':'s'), f:()=>f3dEstTrocar(arq, e.id) })));
   const ec=cur&&L.find(e=>e.id===cur);   // E3a: link só leitura do estudo aberto para quem não tem conta
   if(ec && window.AuriaEstLink) ops.push({ ic:'🔗', t:'Link para quem não tem conta…', f:()=>AuriaEstLink.abrir({ sb, estudo:{ id:ec.id, nome:ec.nome }, modelo:[m.disciplina, m.revisao].filter(Boolean).join(' · ') }) });
+  const A=f3dEstPodeLevar() ? (F3D_ESTA[arq]||[]) : [];   // E3c
+  if(A.length){
+    ops.push({ sep:1 }, { ic:'', t:'De revisões anteriores', dis:1 });
+    A.forEach(e=>ops.push({ ic:'◇', t:esc(e.nome), nt:e.rev+' · '+e.n+' mudança'+(e.n===1?'':'s'), tt:'Ver na '+e.rev+', no editor (aba nova)', f:()=>window.open('editor_ifc.html?arq='+encodeURIComponent(e.arq)+'&estudo='+encodeURIComponent(e.id), '_blank') },
+      { ic:'↳', t:'Levar para a '+esc(m.revisao||'revisão nova')+'…', dis:!md, tt:md?'':'Abra o modelo no 3D primeiro', f:()=>f3dEstLevar(arq, e) }));
+  }
   rvMenu({ currentTarget:alvo, target:alvo }, ops);
 }
 async function f3dEstTrocar(arq, estId){
@@ -12490,7 +12512,10 @@ function renderPinsAcoes(){
 // carregados. Devolve true quando o F3D tem todos eles na cena.
 async function f3dGarantirModelos(arqIds){
   const tem=()=>F3D && F3D.modelos && arqIds.every(id=>F3D.modelos.some(m=>m.arquivoId===id));
-  if(tem()) return true;
+  // modelo em estudo: espera as mudanças entrarem, senão a câmera vai ao lugar antigo da peça
+  const semEst=()=>F3D && (F3D.modelos||[]).some(m=>arqIds.includes(m.arquivoId) && m.estudo && (m.estudo.ops||[]).length && !m._est);
+  const fim=async()=>{ for(let t=0;t<120 && semEst();t++) await new Promise(r=>setTimeout(r,250)); return tem(); };
+  if(tem()) return fim();
   if(!F3D_MODO){
     if(LAYERS && LAYERS.length){ SPLIT_PRIM='2d'; document.body.classList.add('split'); _splitBtns(true); }
     await f3dModo(true, arqIds); _splitResize();
@@ -12498,7 +12523,7 @@ async function f3dGarantirModelos(arqIds){
     arqIds.forEach(id=>{ const i=F3D_LISTA.findIndex(m=>m.arquivoId===id); if(i>=0 && !F3D_SEL.has(i)) f3dTogglSel(i,true); });
   }
   for(let t=0;t<240 && !tem();t++) await new Promise(r=>setTimeout(r,250));   // carga do .frag (até ~60 s)
-  return tem();
+  return tem() ? fim() : false;
 }
 // Modelo "da disciplina" do apontamento: código do CDE (ARQ) ↔ nome (Arquitetura).
 async function f3dModeloDaDisciplina(disc){
@@ -15613,7 +15638,7 @@ async function rvModMenu(i, ev){
   if($('origPop') && anc.classList.contains('on')){ fecharEscolhaOrigem(); return; }
   const id=m.arquivoId, ops=[];
   if(!APP_PJ && !APP_GER && !APP_RO && !matchMedia('(max-width:760px)').matches) ops.push({ic:'✎', t:'Editar modelo', nt:'aba nova', f:()=>window.open('editor_ifc.html?arq='+encodeURIComponent(id)+'&estudo='+((F3D_EST[id]&&F3D_EST[id].id)||'0'), '_blank')});
-  if((F3D_ESTS[id]||[]).length || F3D_EST[id]) ops.push({ic:'◇', t:'Ver estudo', sm:1, f:()=>{ fecharEscolhaOrigem(); f3dEstMenu(anc, id); }});
+  if((F3D_ESTS[id]||[]).length || F3D_EST[id] || (F3D_ESTA[id]||[]).length) ops.push({ic:'◇', t:'Ver estudo', sm:1, f:()=>{ fecharEscolhaOrigem(); f3dEstMenu(anc, id); }});
   ops.push(...await _rvCdeOps(m.documentoId, m.revisaoId, m.revisao, anc));
   if(ops[0]&&ops[0].sep) ops.shift();
   if(!ops.length) return;

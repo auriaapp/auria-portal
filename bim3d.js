@@ -491,7 +491,7 @@ export async function enquadrarIds(V, porMod){
   const T=V.THREE; const cx=new T.Box3();
   for(const [mi,ids] of Object.entries(porMod||{})){
     const x=V.modelos[mi]; if(!x||!ids||!ids.length) continue;
-    let boxes=[]; try{ boxes=await x.model.getBoxes(ids); }catch(_){}
+    let boxes=[]; try{ x.model.object.updateMatrixWorld(true); boxes=await x.model.getBoxes(ids); }catch(_){}   // recém-carregado, a matriz ainda é a velha
     (boxes||[]).forEach(b=>{ if(b&&isFinite(b.min.x)) cx.union(new T.Box3(new T.Vector3(b.min.x,b.min.y,b.min.z), new T.Vector3(b.max.x,b.max.y,b.max.z))); });
   }
   if(!cx.isEmpty()) _fitBox(V, cx);
@@ -4974,6 +4974,7 @@ export async function estEditar(V, mi, reqs){
 // Uma operação de geometria/dados. mapa: id antigo → id novo das peças criadas (a numeração
 // da prévia pode mudar entre aberturas; as operações seguintes são traduzidas por ele).
 export async function estOp(V, mi, op, mapa){
+  if(op.levado && op.levado.sit==='falhou') throw new Error('não se aplica nesta revisão');   // E3c: veio de outra revisão sem achar nenhuma peça
   const x=V.modelos[mi], m=x.model, ed=V.fragments.editor, mid=m.modelId, T=V.THREE, R=V.FRAGS.EditRequestType;
   if(op.op==='dados'){ const S=await edLerSelecao(V, mi, op.ids||[]); return edAplicar(V, S, op.mud); }
   const K=await _estK(x), reqs=[];
@@ -5084,6 +5085,7 @@ export async function estFixar(V, mi){
   await _estSoltarDeltas(V, mid);
   x.model=novo; _ligarCor(V, x); x._corIdsP=null; x._estM0=null; x._estK=null;
   if(!novo.object.parent) V.scene.add(novo.object);
+  novo.object.updateMatrixWorld(true);   // objeto novo: até o próximo quadro a matriz não tem a posição na federação
   try{ await V.fragments.update(true); }catch(_){}
   return true;
 }
