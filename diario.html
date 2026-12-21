@@ -309,6 +309,11 @@ textarea.inp{min-height:84px;resize:vertical;line-height:1.45}
 .ei .bt select,.ei .bt input{width:auto;padding:4px 7px;font-size:12px}
 .ei .vira{margin-left:auto;font-size:11px;color:var(--ok);font-weight:700;display:inline-flex;align-items:center;gap:4px}
 .ei .fts{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}
+/* item 26: legenda editável embaixo da foto */
+.afl{display:flex;flex-direction:column;gap:4px;width:150px}
+.ei .afl textarea.inp{font-size:11.5px;line-height:1.35;padding:4px 7px;min-height:0;height:42px;resize:none}
+.afl .aft{width:100%;height:96px}
+@media (max-width:760px){ .afl{width:calc(50% - 3px)} .ei .afl textarea.inp{font-size:16px;height:54px} }
 .aft{position:relative;width:96px;height:68px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);overflow:hidden}
 .aft img{width:100%;height:100%;object-fit:cover;display:block}
 .aft button{position:absolute;top:2px;right:2px;border:0;border-radius:50%;width:18px;height:18px;line-height:16px;background:rgba(15,23,42,.7);color:#fff;cursor:pointer;font-size:12px;padding:0}
@@ -1524,7 +1529,7 @@ function atDir(){
        <button class="vadd" onclick="$('aeF${i}').click()"><svg class="ic"><use href="#i-clip"/></svg> foto</button><input type="file" id="aeF${i}" accept="image/*" multiple style="display:none" onchange="atFotos(${i},this.files);this.value=''">
        ${vira&&!it.registro_id&&!(AE.revisao>0&&it.apt)?`<span class="vira"><svg class="ic"><use href="#${atAcompDe(it)==='registro'?'i-dia':'i-pin'}"/></svg> ${esc(atAcompTx(it))}</span>`:''}</div>
       ${atAcompHtml(it,i)}${atVincHtml(it,i)}
-      ${(it.fotos||[]).length?`<div class="fts">${it.fotos.map((f,k)=>`<span class="aft"><img data-p="${esc(f.path)}" alt=""><button title="Tirar a foto" onclick="atFotoTirar(${i},${k})">×</button></span>`).join('')}</div>`:''}
+      ${(it.fotos||[]).length?`<div class="fts">${it.fotos.map((f,k)=>`<span class="afl"><span class="aft"><img data-p="${esc(f.path)}" alt=""><button title="Tirar a foto" onclick="atFotoTirar(${i},${k})">×</button></span><textarea class="inp" rows="2" maxlength="120" placeholder="Legenda" title="Sai embaixo da foto no PDF" aria-label="Legenda da foto ${k+1} do item ${i+1}" oninput="atLegenda(${i},${k},this.value)">${esc(f.legenda||'')}</textarea></span>`).join('')}</div>`:''}
      </div></div>`; }).join('') || `<div class="vazio" style="padding:30px 10px">Nenhum item. Use <b>+ Item</b> para registrar ${a.tipo==='visita'?'o que foi visto':'informações, decisões e ações'}.</div>`);
   atMiniaturas();
 }
@@ -1537,6 +1542,7 @@ function atItemTirar(i){ const it=AE.itens[i]; const ja=it.registro_cod||(AE.rev
 function atFotoTirar(i,k){ AE.itens[i].fotos.splice(k,1); atSujo(); atDir(); }   // o arquivo fica no armazenamento (a A2 limpa os órfãos ao emitir)
 async function atUrl(path){ const c=AT_URL[path]; if(c&&c.t>Date.now()) return c.u;
   const {data,error}=await sb.storage.from('diario').createSignedUrl(path, 3600); if(error) throw error; AT_URL[path]={u:data.signedUrl,t:Date.now()+50*60e3}; return data.signedUrl; }
+function atLegenda(i,k,v){ const f=((AE.itens[i]||{}).fotos||[])[k]; if(f){ f.legenda=v; atSujo(); } }
 function atMiniaturas(){ document.querySelectorAll('#aeDir img[data-p]').forEach(im=>{ if(im.src) return; atUrl(im.dataset.p).then(u=>im.src=u).catch(()=>{}); }); }
 // foto: reduz no aparelho (lado maior 1600 px, JPEG) antes de subir
 function atReduz(file){ return new Promise((ok,er)=>{ const u=URL.createObjectURL(file), im=new Image();
@@ -1649,8 +1655,13 @@ async function atPdf(a, modo){   // modo 'blob': devolve o PDF (emissão) em vez
     IT.forEach((it,i)=>{
       fonte(0,8.2); const ls=pdf.splitTextToSize(it.texto||'',TW); const fl=(it.fotos||[]).filter(f=>fotos[f.path]);
       const temMeta=it.resp_nome||it.prazo, rows=Math.ceil(fl.length/2);
-      const hTxt=6+ls.length*3.8+(temMeta?4.6:0), hFot=rows?rows*(FH+5)+1:0, h=Math.max(14,hTxt+hFot+3);
-      if(y+h>limite){ if(h<=limite-Y0) novaPag(); }
+      // legenda em até 3 linhas; a altura da linha de fotos acompanha a legenda mais longa do item
+      fonte(0,5.8); const legs=fl.map((f,k)=>{ const t=('Foto '+(k+1)+(f.em?' · '+horaBr(f.em):'')+(it.pavimento?' · '+it.pavimento:'')+((f.legenda||'').trim()?' · '+f.legenda.trim().replace(/\s+/g,' '):'')); const q=pdf.splitTextToSize(t,FW); return q.length>3?[q[0],q[1],corta(q.slice(2).join(' '),FW)]:q; });
+      const RH=FH+5+2.4*(Math.max(1,...legs.map(q=>q.length))-1);
+      const hTxt=6+ls.length*3.8+(temMeta?4.6:0); let h=Math.max(14,hTxt+(rows?rows*RH+1:0)+3);
+      if(y+h>limite && (h<=limite-Y0 || y+hTxt+4+(rows?RH:0)>limite) && y>Y0) novaPag();
+      // item maior que a página: as fotos que não cabem continuam na folha seguinte
+      const cabem=y+h>limite?Math.max(0,Math.min(rows,Math.floor((limite-y-hTxt-4)/RH))):rows; if(cabem<rows) h=Math.max(14,hTxt+4+cabem*RH);
       const y0=y; cor(LINE,'d'); pdf.setLineWidth(.25); pdf.roundedRect(mg,y0,CW,Math.min(h,limite-y0),1.4,1.4);
       cor(NAVY,'f'); pdf.circle(mg+5,y0+5,2.6,'F'); fonte(1,7,1); cor([255,255,255]); pdf.text(String(i+1),mg+5,y0+6,{align:'center'});
       let x=mg+10; const c=hex(AT_COR[it.tipo]||'#64748B'); const tn=atINome(it.tipo).toUpperCase(); fonte(1,5.8); const sw=pdf.getTextWidth(tn)+3.4;
@@ -1659,9 +1670,10 @@ async function atPdf(a, modo){   // modo 'blob': devolve o PDF (emissão) em vez
       let yy=y0+10; fonte(0,8.2); cor(TXT); ls.forEach(l=>{ pdf.text(l,mg+10,yy); yy+=3.8; });
       if(temMeta){ yy+=.6; x=mg+10; if(it.resp_nome){ fonte(1,5.6); cor(MUT); pdf.text('RESP.',x,yy); x+=8; fonte(1,7.6); cor(NAVY); pdf.text(it.resp_nome,x,yy); x+=pdf.getTextWidth(it.resp_nome)+5; }
         if(it.prazo){ fonte(1,5.6); cor(MUT); pdf.text('PRAZO',x,yy); x+=9; fonte(1,7.6); cor([194,65,12]); pdf.text(prazoBr(it.prazo),x,yy); } yy+=4; }
-      fl.forEach((f,k)=>{ const col=k%2, row=Math.floor(k/2), fx=mg+10+col*(FW+FG), fy=yy+row*(FH+5); if(fy+FH>limite) return;
+      const foto=(f,k,fy)=>{ const fx=mg+10+(k%2)*(FW+FG);
         const im=fotos[f.path]; const kk=Math.min(FW/im.w,FH/im.h), iw=im.w*kk, ih=im.h*kk; cor(SOFT,'f'); pdf.rect(fx,fy,FW,FH,'F'); pdf.addImage(im.d,im.f,fx+(FW-iw)/2,fy+(FH-ih)/2,iw,ih);
-        fonte(0,5.8); cor(MUT); pdf.text(corta('Foto '+(k+1)+(f.em?' · '+horaBr(f.em):'')+(it.pavimento?' · '+it.pavimento:'')+(f.legenda?' · '+f.legenda:''),FW),fx,fy+FH+3); });
+        fonte(0,5.8); cor(MUT); legs[k].forEach((l,q)=>pdf.text(l,fx,fy+FH+3+q*2.4)); };
+      fl.slice(0,cabem*2).forEach((f,k)=>foto(f,k,yy+Math.floor(k/2)*RH));
       // coluna do registro
       const rx=W-mg-RC; cor(LINE,'d'); pdf.line(rx,y0+2,rx,y0+Math.min(h,limite-y0)-2);
       fonte(1,5.6); cor(MUT); pdf.text('ACOMPANHA',rx+3,y0+5.3);
@@ -1670,6 +1682,9 @@ async function atPdf(a, modo){   // modo 'blob': devolve o PDF (emissão) em vez
       fonte(1,7.4,forte); cor(forte?NAVY:MUT); pdf.text(reg,rx+3,y0+9.5);
       if(forte){ fonte(0,5.8); cor(MUT); pdf.text(it.registro_cod?'registro do Diário':'apontamento',rx+3,y0+12.6); }
       y=y0+h+3;
+      for(let de=cabem; de<rows;){ novaPag(); const nr=Math.max(1,Math.min(rows-de,Math.floor((limite-Y0-9)/RH))), hc=9+nr*RH; cor(LINE,'d'); pdf.setLineWidth(.25); pdf.roundedRect(mg,y,CW,hc,1.4,1.4);
+        fonte(1,6.4); cor(MUT); pdf.text('Item '+(i+1)+' · fotos (continuação)',mg+10,y+5); const yb=y+7.5;
+        fl.slice(de*2,(de+nr)*2).forEach((f,k)=>foto(f,de*2+k,yb+Math.floor(k/2)*RH)); de+=nr; y+=hc+3; }
     });
     if(!IT.length) par('Nenhum item registrado.',8,MUT);
     const N=pdf.getNumberOfPages(); for(let k=1;k<=N;k++){ pdf.setPage(k); cabecalho(k,N); rodape(k,N); }
