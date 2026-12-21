@@ -217,7 +217,7 @@ textarea.inp{min-height:84px;resize:vertical;line-height:1.45}
 .toast.on{display:flex}
 .toast.er{background:var(--er)}
 .carr{position:fixed;inset:var(--hh) 0 0 0;display:flex;align-items:center;justify-content:center;color:var(--mut);background:var(--panel2);z-index:5}
-.mobV{display:none}
+.mobV,#mobRes{display:none}
 @media (max-width:760px){
  .flt{display:none}
  .tl{padding:8px 10px 30px}
@@ -234,6 +234,11 @@ textarea.inp{min-height:84px;resize:vertical;line-height:1.45}
  .dth .x{display:block}
  .row{grid-template-columns:1fr}
  .mobV{display:inline-flex}
+ /* filtros em tela cheia (Linha do tempo e Atas); o botão fica fora do painel, que é redesenhado a cada toque */
+ body.vflt .flt{display:block;position:fixed;inset:var(--hh) 0 0 0;z-index:40;flex:none;padding-bottom:80px}
+ body.vflt .flt .busca{font-size:16px}
+ body.vflt .flt .fl{padding-top:9px;padding-bottom:9px}
+ body.vflt #mobRes{display:flex;justify-content:center;position:fixed;left:12px;right:12px;bottom:12px;z-index:41;padding:12px;font-size:14px}
 }
 @media print{
  header,.resumo,.flt,.dt,.tlbar .chip,.toast{display:none!important}
@@ -425,6 +430,7 @@ body.capOn{overflow:hidden}
  <button class="hb p" id="bNovo" style="display:none" onclick="novoAcao()"><svg class="ic"><use href="#i-plus"/></svg><span class="tx" id="bNovoTx"> Novo registro</span></button>
 </header>
 
+<button class="b p" id="mobRes" onclick="mobFiltros()">Ver resultados</button>
 <div id="app">
  <div class="resumo" id="resumo"></div>
  <div class="area" id="areaTl">
@@ -446,6 +452,7 @@ body.capOn{overflow:hidden}
    <div class="tlbar">
     <span class="tabs"><button data-m="tl" onclick="modo('tl')">Linha do tempo</button><button class="on" data-m="atas" onclick="modo('atas')">Atas <i class="nAtas"></i></button></span>
     <span class="mut" id="atInfo"></span>
+    <span class="chip mobV" id="atChF" style="margin-left:auto" onclick="mobFiltros()">Filtros</span>
    </div>
    <div id="atLista"></div>
   </main>
@@ -724,6 +731,7 @@ function render(){
 function renderLista(){
   let l=ITENS.filter(i=>passa(i));
   $('tlInfo').textContent=l.length+(l.length===1?' item':' itens')+(F.tags.length?' · tags: '+F.tags.map(t=>tagInfo(t).nome).join(', '):'');
+  mobResTx();
   if(!l.length){ $('lista').innerHTML=`<div class="vazio">${ITENS.length?'Nenhum registro com estes filtros.':'O diário deste empreendimento ainda está vazio.'+(COORD?'<br><br><button class="b p" onclick="abrirForm()"><svg class="ic"><use href="#i-plus"/></svg> Novo registro</button>':'')}</div>`; return; }
   let h='';
   if(F.critTopo){
@@ -1251,7 +1259,7 @@ function modo(m){
   $('resumo').style.display=m==='tl'?'':'none';
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
   $('bNovoTx').textContent=m==='atas'?' Nova ata':' Novo registro';
-  document.body.classList.remove('vdet');
+  document.body.classList.remove('vdet','vflt');
   if(m==='atas') atCarregar();
 }
 function novoAcao(){
@@ -1304,6 +1312,7 @@ function atRender(){
 function atRenderLista(){
   const l=atLista().filter(x=>atPassa(x));
   $('atInfo').textContent=l.length+(l.length===1?' ata':' atas');
+  { const n=(AF.tipo?1:0)+(AF.est?1:0)+(AF.q.trim()?1:0), c=$('atChF'); c.textContent='Filtros'+(n?' · '+n:''); c.classList.toggle('on',n>0); mobResTx(); }
   if(!l.length){ $('atLista').innerHTML=`<div class="vazio">${ATAS.length+REUS_APP.length?'Nenhuma ata com estes filtros.':'Ainda não há atas neste empreendimento.'+(COORD?'<br><br><button class="b p" onclick="novoAcao()"><svg class="ic"><use href="#i-plus"/></svg> Nova ata</button>':'')}</div>`; return; }
   let h='', mes='';
   l.forEach(x=>{ const m=x.d?new Date(x.d+'T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'}):''; if(m!==mes){ mes=m; h+=`<div class="dia">${esc(m.replace(/^./,c=>c.toUpperCase()))}</div>`; } h+=atCartao(x); });
@@ -2088,7 +2097,8 @@ async function atCompartilhar(id){
   }
 }
 
-function mobFiltros(){ const f=$('flt'); const on=f.style.display==='block'; f.style.cssText=on?'':'display:block;position:fixed;inset:var(--hh) 0 0 0;z-index:40;flex:none'; if(!on){ const b=document.createElement('button'); b.className='b p'; b.textContent='Ver resultados'; b.style.cssText='width:100%;margin-top:14px'; b.onclick=mobFiltros; f.appendChild(b); } }
+function mobFiltros(){ document.body.classList.toggle('vflt'); mobResTx(); }
+function mobResTx(){ const t=$(MODO==='atas'?'atInfo':'tlInfo').textContent.split(' · ')[0].trim(); $('mobRes').textContent=/^[1-9]/.test(t)?'Ver '+t:'Ver resultados'; }
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ if(CAP){ if(CAP_PANX){ capPanFechar(); return capRender(); } return capFechar(); } if(VM) return vmFechar(); if(ACP) return fecharAcp(); if($('ovEmit').classList.contains('on')) return fecharOv('ovEmit'); if($('ovAta').classList.contains('on')) return atFechar(); if(CF) return cfFim('cancelar'); if($('ovAba').classList.contains('on')) return; ['ovForm','ovExp'].forEach(id=>$(id).classList.remove('on')); } });
 // ── item 12: uma aba ativa por navegador ────────────────────────────────────
 //  BroadcastChannel (sem servidor): a aba nova pergunta "ola"; se outra aba ativa
