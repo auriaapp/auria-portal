@@ -452,7 +452,7 @@ body.capOn{overflow:hidden}
  <div class="hd"><b id="aeT">Ata</b><span class="cod" id="aeCod"></span><span class="selo am" id="aeSt">rascunho</span><button class="x" onclick="atFechar()">×</button></div>
  <div class="ed"><div class="esq" id="aeEsq"></div><div class="dir" id="aeDir"></div></div>
  <div class="ft"><span class="st">Só a coordenação do empreendimento edita. O rascunho salva sozinho.</span>
-  <button class="b er" onclick="atExcluir(AE.id)">Excluir rascunho</button><button class="b" onclick="atPdfDe(AE.id)"><svg class="ic"><use href="#i-ata"/></svg> Prévia do PDF</button><button class="b" onclick="atFechar()">Fechar</button><button class="b p" onclick="atEmitirAbrir(AE.id)"><svg class="ic"><use href="#i-go"/></svg> Emitir…</button></div>
+  <button class="b er" id="aeExc" onclick="if(AE)(AE.revisao>0?atDescartarRev:atExcluir)(AE.id)">Excluir rascunho</button><button class="b" onclick="atPdfDe(AE.id)"><svg class="ic"><use href="#i-ata"/></svg> Prévia do PDF</button><button class="b" onclick="atFechar()">Fechar</button><button class="b p" onclick="atEmitirAbrir(AE.id)"><svg class="ic"><use href="#i-go"/></svg> Emitir…</button></div>
 </div></div>
 <!-- item 15 · A2: emitir / enviar por e-mail -->
 <div class="ov" id="ovEmit"><div class="dlg" style="width:640px">
@@ -875,7 +875,7 @@ function renderVinc(it){
     if(v.tipo==='dia'){ const o=ITENS.find(x=>x.id===v.ref); if(!o) return vSa(v.rotulo||'Registro do Diário','registro que você não vê ou foi excluído');
       return vLk(i,'i-dia', esc(o.codigo), esc(o.titulo||''), 'Ver'); }
     if(v.tipo==='ata'){ const at=(ATAS||[]).find(x=>x.id===v.ref); if(!at) return vSa(v.rotulo||'Ata do Diário','ata que você não vê');
-      return vLk(i,'i-ata', esc(v.rotulo||at.codigo), esc(at.titulo||'')+(at.estado==='emitida'?' · emitida R'+String(at.revisao).padStart(2,'0'):' · rascunho'), 'Ver ata'); }
+      return vLk(i,'i-ata', esc(v.rotulo||at.codigo), esc(at.titulo||'')+(at.estado==='emitida'?' · emitida '+atRev(at):at.revisao>0?' · em revisão '+atRev(at):' · rascunho'), 'Ver ata'); }
     if(v.tipo==='kb'){ if(inf===null) return vSa('Cartão do Kanban','é do Kanban de outra pessoa');
       const t=inf||{}; return vLk(i,'i-kb', 'Cartão no Kanban', `${v.gerado?'criado deste registro · ':''}${esc(t.titulo||v.rotulo||'')}${t.status?' · coluna '+esc(t.status):''}`, 'Abrir'); }
     return '';
@@ -1312,7 +1312,7 @@ function atCartao(x){
       <div class="l3"><span>só leitura · vem da análise${AN_NOMES[r.analise_id]?' '+esc(AN_NOMES[r.analise_id]):''}</span>${np?`<span>${np} presentes</span>`:''}</div></div></div>`; }
   const a=x.a, p=atPres(a), ni=(a.itens||[]).length, nf=(a.itens||[]).reduce((s,i)=>s+(i.fotos||[]).length,0);
   return `<div class="at${AT_SEL===x.id?' sel':''}" onclick="atSel('${x.id}')"><div class="ico"><svg class="ic"><use href="#${a.tipo==='visita'?'i-eye':'i-reu'}"/></svg></div><div>
-    <div class="l1"><span class="cod">${esc(a.codigo)}</span><span class="tg">${a.tipo==='visita'?'Visita':'Reunião'}</span>${a.estado==='rascunho'?'<span class="selo am">rascunho</span>':'<span class="selo ok">emitida</span>'}${atPend(a)?'<span class="selo am">'+atPend(a)+' a apontar</span>':''}${a.estado==='rascunho'&&atCapN(a)?'<span class="selo az">'+atCapN(a)+' a detalhar</span>':''}${a.estado==='emitida'?`<span class="selo nt" style="margin-left:auto">R${String(a.revisao).padStart(2,'0')}</span>`:''}</div>
+    <div class="l1"><span class="cod">${esc(a.codigo)}</span><span class="tg">${a.tipo==='visita'?'Visita':'Reunião'}</span>${a.estado==='rascunho'?`<span class="selo am">${a.revisao>0?'em revisão':'rascunho'}</span>`:'<span class="selo ok">emitida</span>'}${atPend(a)?'<span class="selo am">'+atPend(a)+' a apontar</span>':''}${a.estado==='rascunho'&&atCapN(a)?'<span class="selo az">'+atCapN(a)+' a detalhar</span>':''}${a.estado==='emitida'||a.revisao>0?`<span class="selo nt" style="margin-left:auto">${atRev(a)}</span>`:''}</div>
     <div class="tt">${esc(a.titulo||'(sem título)')}</div>
     <div class="l3"><span><b>${esc(dataCurta(a.data))}</b>${a.hora_ini?' · '+esc(a.hora_ini)+(a.hora_fim?'–'+esc(a.hora_fim):''):''}${a.tipo==='reuniao'?' · '+(a.modo==='online'?'online':'presencial')+(a.local?', '+esc(a.local):''):''}</span>
       ${a.tipo==='visita'&&(a.pavimentos||[]).length?`<span>${esc(a.pavimentos.join(', '))}</span>`:''}
@@ -1342,7 +1342,7 @@ function atRenderDet(){
     || '<div style="color:var(--mut);font-size:12px">Nenhum item ainda.</div>';
   const pend=atPend(a), temPdf=(a.pdfs||[]).some(x=>String(x.rev)===String(a.revisao));
   atPrefApts(a);
-  D.innerHTML=`<div class="dth"><div class="l1"><span class="cod">${esc(a.codigo)}</span>${a.estado==='rascunho'?'<span class="selo am">rascunho</span>':`<span class="selo ok">emitida R${String(a.revisao).padStart(2,'0')}</span>`}${fechar}</div><div class="t">${esc(a.titulo||'(sem título)')}</div></div>
+  D.innerHTML=`<div class="dth"><div class="l1"><span class="cod">${esc(a.codigo)}</span>${a.estado==='rascunho'?`<span class="selo am">${a.revisao>0?'em revisão '+atRev(a):'rascunho'}</span>`:`<span class="selo ok">emitida ${atRev(a)}</span>`}${fechar}</div><div class="t">${esc(a.titulo||'(sem título)')}</div></div>
    <div class="dtc"><div class="cmp">
     <span class="r">Data</span><span>${esc(prazoBr(a.data))}${a.hora_ini?' · '+esc(a.hora_ini)+(a.hora_fim?'–'+esc(a.hora_fim):''):''}</span>
     ${vis?`<span class="r">Pavimentos</span><span>${esc((a.pavimentos||[]).join(', ')||'—')}</span>${a.clima?`<span class="r">Clima</span><span>${esc(a.clima)}</span>`:''}`
@@ -1352,18 +1352,49 @@ function atRenderDet(){
     <span class="r">Conduzida por</span><span>${esc(atCond(a))}</span>
     <span class="r">Atualizada</span><span>${esc(dataBr(a.atualizado_em))} ${esc(horaBr(a.atualizado_em))}${a.atualizado_por_nome?' · '+esc(a.atualizado_por_nome):''}</span></div>
     ${a.pauta?`<div class="sec"><svg class="ic"><use href="#i-ata"/></svg> ${vis?'Objetivo':'Pauta'}</div><div class="texto" style="white-space:pre-wrap">${esc(a.pauta)}</div>`:''}
+    ${atRevAviso(a)}
     ${pend?`<div class="aviso"><svg class="ic" style="margin-top:2px"><use href="#i-pin"/></svg><div><b>${pend} ite${pend>1?'ns':'m'} a apontar.</b> ${COORD?'Use <b>Apontar no App</b> em cada um: o App abre o apontamento já preenchido.':'A coordenação cria os apontamentos no App.'}</div></div>`:''}
     ${atCapAviso(a)}
     ${a.estado==='emitida'&&COORD&&!temPdf?`<div class="aviso"><svg class="ic" style="margin-top:2px"><use href="#i-ata"/></svg><div>O PDF da emissão não ficou guardado. <button class="b" onclick="atGravarPdfDe('${a.id}')">Gravar o PDF</button></div></div>`:''}
-    <div class="sec"><svg class="ic"><use href="#i-ata"/></svg> Itens</div>${itens}${atEnviosHtml(a)}</div>
+    <div class="sec"><svg class="ic"><use href="#i-ata"/></svg> Itens</div>${itens}${atHistHtml(a)}${atEnviosHtml(a)}</div>
    <div class="dtf">${a.estado==='rascunho'
      ? `${COORD?`<button class="b p soCel" style="flex:1 1 100%;justify-content:center;padding:10px" onclick="capAbrir('${a.id}')"><svg class="ic"><use href="#i-cam"/></svg> Capturar</button>`:''}
-        ${COORD?`<button class="b er" onclick="atExcluir('${a.id}')">Excluir rascunho</button>`:''}
+        ${COORD?(a.revisao>0?`<button class="b er" onclick="atDescartarRev('${a.id}')">Descartar revisão</button>`:`<button class="b er" onclick="atExcluir('${a.id}')">Excluir rascunho</button>`):''}
         <button class="b" onclick="atPdfDe('${a.id}')"><svg class="ic"><use href="#i-ata"/></svg> Prévia do PDF</button>
         ${COORD?`<button class="b" style="margin-left:auto" onclick="atEditar('${a.id}')"><svg class="ic"><use href="#i-edit"/></svg> Editar</button><button class="b p" onclick="atEmitirAbrir('${a.id}')"><svg class="ic"><use href="#i-go"/></svg> Emitir…</button>`:''}`
-     : `<button class="b" onclick="atPdfAbrir('${a.id}')"><svg class="ic"><use href="#i-ata"/></svg> PDF R${String(a.revisao).padStart(2,'0')}</button>
+     : `<button class="b" onclick="atPdfAbrir('${a.id}')"><svg class="ic"><use href="#i-ata"/></svg> PDF ${atRev(a)}</button>
+        ${COORD&&temPdf?`<button class="b" title="Abre a próxima revisão para corrigir; a ${atRev(a)} fica guardada" onclick="atReabrir('${a.id}')"><svg class="ic"><use href="#i-edit"/></svg> Reabrir (vira ${atRev(a,1)})</button>`:''}
         ${temPdf&&navigator.share?`<button class="b soCel" onclick="atCompartilhar('${a.id}')"><svg class="ic"><use href="#i-exp"/></svg> Compartilhar</button>`:''}
         ${COORD&&temPdf?`<button class="b p" style="margin-left:auto" onclick="atEmitirAbrir('${a.id}',true)"><svg class="ic"><use href="#i-go"/></svg> Enviar por e-mail</button>`:''}`}</div>`;
+}
+// ── item 17: revisão da ata. Reabrir a emitida abre a Rxx+1 em rascunho e guarda a Rxx (conteúdo e PDF) ──
+function atRev(a,mais){ return 'R'+String((a.revisao||0)+(mais||0)).padStart(2,'0'); }
+function atUltEmis(a){ return a.revisao>0?(a.historico||[]).find(h=>+h.rev===a.revisao-1)||null:null; }
+function atRevAviso(a){
+  if(a.estado!=='rascunho'||!(a.revisao>0)) return '';
+  const h=atUltEmis(a), ra=atRev(a,-1);
+  return `<div class="aviso az"><svg class="ic" style="margin-top:2px"><use href="#i-edit"/></svg><div><b>${atRev(a)} em preparação.</b> Até ela ser emitida, vale a ${ra}${h?', de '+esc(dataBr(h.emitida_em)):''}. <a style="cursor:pointer;text-decoration:underline" onclick="atPdfAbrir('${a.id}',${a.revisao-1})">Abrir a ${ra}</a></div></div>`;
+}
+function atHistHtml(a){
+  const l=(a.historico||[]).slice().reverse(); if(!l.length) return '';
+  return `<div class="sec"><svg class="ic"><use href="#i-ata"/></svg> Emissões anteriores</div>`+l.map(h=>{ const rv='R'+String(h.rev).padStart(2,'0'), tem=(a.pdfs||[]).some(x=>String(x.rev)===String(h.rev));
+    return `<div class="env"><b>${rv}</b><span class="mut">${esc(dataBr(h.emitida_em))} ${esc(horaBr(h.emitida_em))}${h.emitida_por_nome?' · '+esc(h.emitida_por_nome):''} · reaberta em ${esc(dataBr(h.reaberta_em))}${h.reaberta_por?' por '+esc(h.reaberta_por):''}</span>${tem?`<button class="b" style="margin-left:auto" onclick="atPdfAbrir('${a.id}',${+h.rev})">PDF ${rv}</button>`:''}</div>`; }).join('');
+}
+async function atReabrir(id){
+  const a=ATAS.find(x=>x.id===id); if(!a||atReabrir._em) return;
+  if(!confirm('Reabrir a '+a.codigo+'?\n\nEla volta para rascunho como '+atRev(a,1)+'. A '+atRev(a)+' que os participantes receberam fica guardada, com o PDF. O que já virou registro ou apontamento continua ligado e não é criado de novo.')) return;
+  atReabrir._em=1;
+  try{ const {data,error}=await sb.rpc('diario_ata_reabrir',{p_ata:id, p_versao:a.atualizado_em});
+    if(error){ if(error.code==='DV409'){ await atCarregar(); return alert('Esta ata foi alterada por '+(error.details||'outra pessoa')+'. Confira a versão atual antes de reabrir.'); } throw error; }
+    atPutAta(data); AT_SEL=id; await atCarregar(); await atEditar(id); }
+  catch(e){ falha(e); } finally{ atReabrir._em=0; }
+}
+async function atDescartarRev(id){
+  const a=ATAS.find(x=>x.id===id); if(!a) return;
+  if(!confirm('Descartar a '+atRev(a)+'?\n\nAs mudanças feitas nela se perdem e a ata volta a ser a '+atRev(a,-1)+', como foi emitida.')) return;
+  try{ const {error}=await sb.rpc('diario_ata_descartar_revisao',{p_ata:id}); if(error) throw error;
+    if(AE&&AE.id===id){ AE=null; $('ovAta').classList.remove('on'); }
+    AT_SEL=id; await atCarregar(); toast('Revisão descartada: vale a '+atRev(a,-1)+'.'); }catch(e){ falha(e); }
 }
 async function atExcluir(id){
   const a=ATAS.find(x=>x.id===id); if(!a) return;
@@ -1387,7 +1418,7 @@ async function atEditar(id){
 }
 function atAbrirEd(){
   AE.participantes=AE.participantes||[]; AE.itens=AE.itens||[]; AE._sujo=false; AE._parou=false;
-  $('aeT').textContent=AT_TIT[AE.tipo]; $('aeCod').textContent=AE.codigo; atStatus('rascunho');
+  $('aeT').textContent=AT_TIT[AE.tipo]; $('aeCod').textContent=AE.codigo+(AE.revisao>0?' · '+atRev(AE):''); atStatus('rascunho'); $('aeExc').textContent=AE.revisao>0?'Descartar revisão':'Excluir rascunho';
   atEsq(); atDir(); $('ovAta').classList.add('on'); atCapCarregar();
   if(!AE.titulo) setTimeout(()=>{ const t=$('aeTit'); if(t) t.focus(); },50);
 }
@@ -1490,7 +1521,7 @@ function atDir(){
       <div class="bt">${pede?`Responsável <select class="inp" onchange="atResp(${i},this.value)"><option value="">— escolher —</option>${pres.map(x=>`<option value="${esc(x.id)}"${it.resp_id===x.id?' selected':''}>${esc(x.nome)}${x.disc?' · '+esc(x.disc):x.externo?' · externo':''}</option>`).join('')}</select>
         Prazo <input class="inp" type="date" value="${esc(it.prazo||'')}" onchange="atItem(${i},'prazo',this.value)">`:'<span>fica só na ata</span>'}
        <button class="vadd" onclick="$('aeF${i}').click()"><svg class="ic"><use href="#i-clip"/></svg> foto</button><input type="file" id="aeF${i}" accept="image/*" multiple style="display:none" onchange="atFotos(${i},this.files);this.value=''">
-       ${vira?`<span class="vira"><svg class="ic"><use href="#${atAcompDe(it)==='registro'?'i-dia':'i-pin'}"/></svg> ${esc(atAcompTx(it))}</span>`:''}</div>
+       ${vira&&!it.registro_id&&!(AE.revisao>0&&it.apt)?`<span class="vira"><svg class="ic"><use href="#${atAcompDe(it)==='registro'?'i-dia':'i-pin'}"/></svg> ${esc(atAcompTx(it))}</span>`:''}</div>
       ${atAcompHtml(it,i)}${atVincHtml(it,i)}
       ${(it.fotos||[]).length?`<div class="fts">${it.fotos.map((f,k)=>`<span class="aft"><img data-p="${esc(f.path)}" alt=""><button title="Tirar a foto" onclick="atFotoTirar(${i},${k})">×</button></span>`).join('')}</div>`:''}
      </div></div>`; }).join('') || `<div class="vazio" style="padding:30px 10px">Nenhum item. Use <b>+ Item</b> para registrar ${a.tipo==='visita'?'o que foi visto':'informações, decisões e ações'}.</div>`);
@@ -1501,7 +1532,7 @@ function atItemNovo(){ AE.itens.push({id:atId(), tipo:AE.tipo==='visita'?'consta
 function atItem(i,k,v,re){ AE.itens[i][k]=v; atSujo(); if(re) atDir(); }
 function atResp(i,v){ const x=AE.participantes.find(p=>p.id===v); AE.itens[i].resp_id=x?x.id:null; AE.itens[i].resp_nome=x?x.nome:''; atSujo(); }
 function atMover(i,d){ const j=i+d; if(j<0||j>=AE.itens.length) return; const t=AE.itens[i]; AE.itens[i]=AE.itens[j]; AE.itens[j]=t; atSujo(); atDir(); }
-function atItemTirar(i){ const it=AE.itens[i]; if((it.texto||'').trim() && !confirm('Excluir o item '+(i+1)+'?')) return; AE.itens.splice(i,1); atSujo(); atDir(); }
+function atItemTirar(i){ const it=AE.itens[i]; const ja=it.registro_cod||(AE.revisao>0&&it.apt)||''; if(((it.texto||'').trim()||ja) && !confirm('Excluir o item '+(i+1)+'?'+(ja?'\n\n'+ja+' continua existindo; só sai desta ata.':''))) return; AE.itens.splice(i,1); atSujo(); atDir(); }
 function atFotoTirar(i,k){ AE.itens[i].fotos.splice(k,1); atSujo(); atDir(); }   // o arquivo fica no armazenamento (a A2 limpa os órfãos ao emitir)
 async function atUrl(path){ const c=AT_URL[path]; if(c&&c.t>Date.now()) return c.u;
   const {data,error}=await sb.storage.from('diario').createSignedUrl(path, 3600); if(error) throw error; AT_URL[path]={u:data.signedUrl,t:Date.now()+50*60e3}; return data.signedUrl; }
@@ -1579,13 +1610,13 @@ async function atPdf(a, modo){   // modo 'blob': devolve o PDF (emissão) em vez
         fonte(1,5.6); cor(MUT); pdf.setCharSpace(.35); pdf.text(l.toUpperCase(),cx+2.2,y+4); pdf.setCharSpace(0);
         const mono=l==='Ata'||l==='Folha'; fonte(1,mono?8.4:8,mono); cor(NAVY);
         const ls=pdf.splitTextToSize(String(v||''),w-4.4).slice(0,2); pdf.text(ls,cx+2.2,y+8.2);
-        if(l==='Ata'){ const tw=pdf.getTextWidth(String(v)); const sel=rasc?'RASCUNHO':rev; fonte(1,5.8); const sw=pdf.getTextWidth(sel)+3;
+        if(l==='Ata'){ const tw=pdf.getTextWidth(String(v)); const sel=rasc?(a.revisao>0?rev+' RASC.':'RASCUNHO'):rev; fonte(1,5.8); const sw=pdf.getTextWidth(sel)+3;
           cor(rasc?[254,243,199]:NAVY,'f'); pdf.roundedRect(cx+2.2+tw+1.6,y+5.5,sw,3.6,.8,.8,'F'); cor(rasc?[146,64,14]:[255,255,255]); pdf.text(sel,cx+2.2+tw+3.1,y+8.1); }
         cx+=w; });
     };
     const rodape=(fl,N)=>{ cor(LINE,'d'); pdf.setLineWidth(.2); pdf.line(mg,H-9,W-mg,H-9); fonte(0,6.4); cor(MUT);
       const quem=rasc?'rascunho · atualizado em '+dataBr(a.atualizado_em)+' '+horaBr(a.atualizado_em):'emitida por '+(a.emitida_por_nome||'')+' em '+dataBr(a.emitida_em)+' '+horaBr(a.emitida_em);
-      pdf.text(corta('Auria · '+a.codigo+' '+(rasc?'':rev)+(sigla?' · '+sigla:'')+' · '+quem, CW-30),mg,H-5.5); pdf.text('Folha '+fl+' / '+N,W-mg,H-5.5,{align:'right'}); };
+      pdf.text(corta('Auria · '+a.codigo+' '+(rasc&&!a.revisao?'':rev)+(a.revisao>0?' (substitui a '+atRev(a,-1)+(atUltEmis(a)?' de '+dataBr(atUltEmis(a).emitida_em):'')+')':'')+(sigla?' · '+sigla:'')+' · '+quem, CW-30),mg,H-5.5); pdf.text('Folha '+fl+' / '+N,W-mg,H-5.5,{align:'right'}); };
     let y=Y0; const limite=H-mg-6;
     const novaPag=()=>{ pdf.addPage(); y=Y0; };
     const cabe=h=>{ if(y+h>limite) novaPag(); };
@@ -1642,7 +1673,7 @@ async function atPdf(a, modo){   // modo 'blob': devolve o PDF (emissão) em vez
     if(!IT.length) par('Nenhum item registrado.',8,MUT);
     const N=pdf.getNumberOfPages(); for(let k=1;k<=N;k++){ pdf.setPage(k); cabecalho(k,N); rodape(k,N); }
     if(modo==='blob') return pdf.output('blob');
-    const nome=a.codigo+(rasc?'_rascunho':'_'+rev)+'.pdf'; pdf.save(nome); toast('PDF gerado: '+nome);
+    const nome=a.codigo+(a.revisao>0||!rasc?'_'+rev:'')+(rasc?'_rascunho':'')+'.pdf'; pdf.save(nome); toast('PDF gerado: '+nome);
   }catch(e){ falha(e); } finally{ atPdf._em=0; }
 }
 
@@ -1651,7 +1682,7 @@ async function atPdf(a, modo){   // modo 'blob': devolve o PDF (emissão) em vez
 //  Novo apontamento. A mesma demanda nunca é cobrada em dois lugares (registro E apontamento).
 const AT_ACOMP=[['registro','Registro do Diário'],['apt','Apontamento existente'],['apt_novo','Novo apontamento']];
 const AT_APTS={};
-function atAcompDe(it){ return AT_VIRA.has(it.tipo) ? (it.acomp||'registro') : null; }
+function atAcompDe(it){ if(it.registro_id) return 'registro'; return AT_VIRA.has(it.tipo) ? (it.acomp||'registro') : null; }
 function atAcompTx(it){ const ac=atAcompDe(it); if(!ac) return '';
   if(ac==='apt') return it.apt?'acompanha pelo apontamento '+it.apt:'escolha o apontamento';
   if(ac==='apt_novo') return it.apt?'virou o apontamento '+it.apt:'vira apontamento depois de emitir';
@@ -1659,6 +1690,9 @@ function atAcompTx(it){ const ac=atAcompDe(it); if(!ac) return '';
 function atPend(a){ return a.estado==='emitida' ? (a.itens||[]).filter(it=>atAcompDe(it)==='apt_novo'&&!it.apt).length : 0; }
 function atAcompHtml(it,i){
   const ac=atAcompDe(it); if(!ac) return '';
+  // revisão: a demanda já virou registro/apontamento numa emissão anterior; não se troca nem se cria de novo
+  const ja=it.registro_id?it.registro_cod:(AE.revisao>0&&ac==='apt_novo'&&it.apt)?it.apt:'';
+  if(ja) return `<div class="acom"><span class="rot">Acompanhar</span><span class="pc v"><svg class="ic"><use href="#${it.registro_id?'i-dia':'i-pin'}"/></svg><span class="mo">${esc(ja)}</span></span><div class="acx">Já criado na emissão anterior e continua ligado. Mudar o item aqui corrige a ata, não ${it.registro_id?'o registro':'o apontamento'}.</div></div>`;
   const ex={registro:'Vira registro DIA- do Diário ao emitir, com o responsável marcado e o prazo.',
     apt:'Não cria registro: a demanda é cobrada pelo apontamento, sem cobrança dobrada.',
     apt_novo:'Depois de emitir, a ata mostra “a apontar” e o App abre o apontamento já preenchido, na prancha escolhida.'}[ac];
@@ -1749,17 +1783,17 @@ async function atEmitirAbrir(id, soEnviar){
   }
   const pes=a.participantes||[];
   EM={id, a, soEnviar, prob:prob.length, para:new Set(pes.filter(p=>p.email&&p.presenca!=='ausente').map(p=>p.id))};
-  const rev='R'+String(a.revisao||0).padStart(2,'0');
-  $('emT').textContent=soEnviar?'Enviar a ata por e-mail':'Emitir a ata'; $('emCod').textContent=a.codigo+(soEnviar?' · '+rev:'');
+  const rev=atRev(a), mud=!soEnviar&&a.revisao>0;
+  $('emT').textContent=soEnviar?'Enviar a ata por e-mail':mud?'Emitir a revisão '+rev:'Emitir a ata'; $('emCod').textContent=a.codigo+(soEnviar?' · '+rev:'');
   const vira=(a.itens||[]).map((it,i)=>({it,i,ac:atAcompDe(it)})).filter(x=>x.ac);
-  const linhaV=x=>{ const t=x.ac==='registro'?'vira registro do Diário'+(x.it.resp_nome?' · responsável '+x.it.resp_nome:'')+(x.it.prazo?' · prazo '+prazoBr(x.it.prazo):'')
+  const linhaV=x=>{ const t=x.it.registro_id?'continua no registro '+(x.it.registro_cod||''):x.ac==='apt_novo'&&x.it.apt?'continua no apontamento '+x.it.apt:x.ac==='registro'?'vira registro do Diário'+(x.it.resp_nome?' · responsável '+x.it.resp_nome:'')+(x.it.prazo?' · prazo '+prazoBr(x.it.prazo):'')
       : x.ac==='apt'?'acompanha pelo apontamento '+(x.it.apt||'(falta escolher)'):'a apontar no App depois de emitir';
     return `<div class="eml"><span class="n">${x.i+1}</span><b style="color:${AT_COR[x.it.tipo]||'var(--mut)'}">${esc(atINome(x.it.tipo))}</b><span class="tx">${esc((x.it.texto||'').trim())}</span><span class="dst"><svg class="ic"><use href="#${x.ac==='registro'?'i-dia':'i-pin'}"/></svg> ${esc(t)}</span></div>`; };
-  const ja=(a.envios||[]).filter(e=>e.ok);
+  const ja=(a.envios||[]).filter(e=>e.ok&&+(e.rev||0)===(a.revisao||0));
   await atCapContar(); const ncap=soEnviar?0:atCapN(a);
   $('emBd').innerHTML=(prob.length?`<div class="aviso"><svg class="ic" style="margin-top:2px"><use href="#i-ata"/></svg><div><b>Falta acertar antes de emitir:</b><br>${prob.map(esc).join('<br>')}</div></div>`:'')
    +(ncap?`<div class="aviso az"><svg class="ic" style="margin-top:2px"><use href="#i-cam"/></svg><div><b>${ncap} captura${ncap>1?'s':''} do celular ainda não vir${ncap>1?'aram':'ou'} item.</b> Se emitir agora, ${ncap>1?'ficam':'fica'} fora da ata.</div></div>`:'')
-   +(soEnviar?'':`<div class="dica" style="margin:0 0 4px">Ao emitir, a ata vira <b>R00</b>, o PDF fica guardado nela e o texto não se edita mais.</div>
+   +(soEnviar?'':`<div class="dica" style="margin:0 0 4px">Ao emitir, a ata vira <b>${rev}</b>${mud?' e substitui a '+atRev(a,-1)+', que fica guardada':''}. O PDF fica guardado nela; para mudar o texto depois, é preciso reabrir.</div>
      <div class="sec">Demandas da ata</div>${vira.length?vira.map(linhaV).join(''):'<div class="dica">Nenhum item de decisão, ação ou não conformidade: nada vira registro ou apontamento.</div>'}`)
    +`<div class="sec">Enviar o PDF por e-mail</div>
      ${pes.map(p=>{ const env=ja.filter(e=>e.id===p.id).length; return `<label class="emp${p.email?'':' off'}"><input type="checkbox" data-id="${esc(p.id)}"${p.email?'':' disabled'}${EM.para.has(p.id)?' checked':''}><span><b>${esc(p.nome)}</b>${p.externo?' <span class="ext">externo</span>':''}${p.presenca==='ausente'?' <span class="mut">· ausente</span>':''}${env?` <span class="selo ok">já enviado${env>1?' '+env+'×':''}</span>`:''}<br><span class="mut">${p.email?esc(p.email):'sem e-mail cadastrado'}</span></span></label>`; }).join('')}
@@ -1770,7 +1804,7 @@ async function atEmitirAbrir(id, soEnviar){
 }
 function atEmBotao(){ const n=EM.para.size, b=$('emOk');
   b.disabled=!!EM.prob || (EM.soEnviar&&!n);
-  b.textContent=EM.soEnviar?('Enviar a '+n+' pessoa'+(n===1?'':'s')):('Emitir R00'+(n?' e enviar a '+n:'')); }
+  b.textContent=EM.soEnviar?('Enviar a '+n+' pessoa'+(n===1?'':'s')):('Emitir '+atRev(EM.a)+(n?' e enviar a '+n:'')); }
 async function atEmitirOk(){
   if(!EM||atEmitirOk._em) return; atEmitirOk._em=1; const b=$('emOk'); b.disabled=true; const st=t=>$('emSt').textContent=t;
   let a=EM.a, emitiu=false;
@@ -1782,7 +1816,7 @@ async function atEmitirOk(){
       try{ await carregarItens(); }catch(_){}
       st('gravando o PDF…'); await atGravarPdf(a, true); a=ATAS.find(x=>x.id===a.id)||a;
     }
-    let msg=emitiu?'Ata emitida ('+a.codigo+' R00).':'';
+    let msg=emitiu?'Ata emitida ('+a.codigo+' '+atRev(a)+').':'';
     if(EM.para.size){ st('enviando os e-mails…'); const r=await atEnviar(a.id,[...EM.para]);
       const f=r.falhas||[]; msg+=' '+(r.enviados||0)+' e-mail'+(r.enviados===1?'':'s')+' enviado'+(r.enviados===1?'':'s')+'.'+(f.length?' Falhou para '+f.map(x=>x.nome).join(', ')+'.':'');
       toast(msg.trim(), f.length>0); } else toast(msg||'Pronto.');
@@ -1810,15 +1844,15 @@ async function atEnviar(id, para){
   if(data&&data.error) throw new Error(data.error);
   return data||{};
 }
-function atPdfAbrir(id){   // emitida: abre o PDF guardado na emissão; sem ele, gera de novo
-  const a=ATAS.find(x=>x.id===id); if(!a) return; const p=(a.pdfs||[]).find(x=>String(x.rev)===String(a.revisao));
-  if(!p) return atPdf(a);
+function atPdfAbrir(id, rev){   // emitida: abre o PDF guardado na emissão (ou o de uma revisão anterior); sem ele, gera de novo
+  const a=ATAS.find(x=>x.id===id); if(!a) return; const p=(a.pdfs||[]).find(x=>String(x.rev)===String(rev==null?a.revisao:rev));
+  if(!p) return rev==null?atPdf(a):toast('O PDF desta revisão não ficou guardado.',true);
   const w=window.open('about:blank','_blank');
   atUrl(p.path).then(u=>{ if(w) w.location.href=u; else window.open(u,'_blank'); }).catch(e=>{ if(w) w.close(); falha(e); });
 }
 function atEnviosHtml(a){
   const l=(a.envios||[]).slice().reverse(); if(!l.length) return '';
-  return `<div class="sec"><svg class="ic"><use href="#i-ata"/></svg> Envios por e-mail</div>`+l.map(e=>`<div class="env"><b>${esc(e.nome)}</b><span class="mut">${esc(e.email)}${e.externo?' · externo':''}</span><span class="mut" style="margin-left:auto">${esc(dataBr(e.em))} ${esc(horaBr(e.em))}</span>${e.ok?'<span class="selo ok">enviado</span>':`<span class="selo er" title="${esc(e.erro||'')}">falhou</span>`}</div>`).join('');
+  return `<div class="sec"><svg class="ic"><use href="#i-ata"/></svg> Envios por e-mail</div>`+l.map(e=>`<div class="env"><b>${esc(e.nome)}</b><span class="mut">${esc(e.email)}${e.externo?' · externo':''}</span><span class="mut" style="margin-left:auto">${(a.historico||[]).length?'R'+String(e.rev||0).padStart(2,'0')+' · ':''}${esc(dataBr(e.em))} ${esc(horaBr(e.em))}</span>${e.ok?'<span class="selo ok">enviado</span>':`<span class="selo er" title="${esc(e.erro||'')}">falhou</span>`}</div>`).join('');
 }
 
 // ── item 15 · A3: captura rápida no celular (foto/nota com hora e pavimento; fila no aparelho) ──
@@ -2018,13 +2052,13 @@ async function atCompartilhar(id){
   const a=ATAS.find(x=>x.id===id); if(!a) return;
   const p=(a.pdfs||[]).find(x=>String(x.rev)===String(a.revisao)); if(!p) return atPdfAbrir(id);
   try{
-    let f=AT_SHARE[id];
-    if(!f){ const u=await atUrl(p.path); const b=await (await fetch(u)).blob(); f=AT_SHARE[id]=new File([b], a.codigo+'_R'+String(a.revisao).padStart(2,'0')+'.pdf', {type:'application/pdf'}); }
+    let f=AT_SHARE[id+'|'+a.revisao];
+    if(!f){ const u=await atUrl(p.path); const b=await (await fetch(u)).blob(); f=AT_SHARE[id+'|'+a.revisao]=new File([b], a.codigo+'_R'+String(a.revisao).padStart(2,'0')+'.pdf', {type:'application/pdf'}); }
     if(!(navigator.canShare&&navigator.canShare({files:[f]}))) return atPdfAbrir(id);
     await navigator.share({files:[f], title:a.codigo+' — '+(a.titulo||'')});
   }catch(e){
     if(e&&e.name==='AbortError') return;
-    if(e&&e.name==='NotAllowedError'&&AT_SHARE[id]){ toast('PDF pronto: toque em Compartilhar de novo.'); return; }
+    if(e&&e.name==='NotAllowedError'&&AT_SHARE[id+'|'+a.revisao]){ toast('PDF pronto: toque em Compartilhar de novo.'); return; }
     falha(e);
   }
 }
