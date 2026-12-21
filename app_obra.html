@@ -8163,6 +8163,17 @@ function _bimClick(canvasPos, force){
   if(BIM_APONTAR) bimAtivarApontar();          // desliga o modo one-shot (se estava ligado)
   novoApontamentoBim(pt);
 }
+// Item 272 (irmão do 240 do App): o upsert de um apontamento NOVO virava UPDATE quando o código já existia
+// (outra pessoa salvou entre o pedido do código e a gravação) e podia apagar o dela. Novo = INSERT: código
+// repetido volta como erro e o salvar pede outro. Exceção: o mesmo apontamento reenviado porque a resposta se perdeu.
+async function _aptGravar(row, novo){
+  const up=async()=>(await sb.from('apontamentos').upsert(row, { onConflict:'empreendimento_id,id' })).error;
+  if(!novo) return up();
+  const { error }=await sb.from('apontamentos').insert(row);
+  if(!error || !apontamentoIdDuplicado(error)) return error;
+  const { data:x }=await sb.from('apontamentos').select('user_id,titulo,data_criacao').eq('empreendimento_id',row.empreendimento_id).eq('id',row.id).maybeSingle();
+  return (x && x.user_id===row.user_id && x.titulo===row.titulo && x.data_criacao===row.data_criacao) ? up() : error;
+}
 // Item 134: o erro de chave duplicada chega com formatos diferentes conforme a
 // camada (PostgREST devolve code 23505; o texto cru cita a constraint).
 function apontamentoIdDuplicado(err){
@@ -8954,7 +8965,7 @@ async function salvarApt(){
     // colide entre empresas; a linha do banco tem coluna id (uuid) + a
     // UNIQUE (empreendimento_id, id) criada em
     // supabase_apt_unique_empreendimento_id.sql.
-    let { error }=await sb.from('apontamentos').upsert(row, { onConflict:'empreendimento_id,id' });
+    let error=await _aptGravar(row, a._novo);   // item 272
     // Item 134: o id vem do NAVEGADOR (proximoId varre a lista carregada), então
     // basta uma linha que a lista não enxergue — filtro, recorte de RLS, outro
     // analista criando ao mesmo tempo — para o id já existir. Pior: a tabela tem
@@ -8973,7 +8984,7 @@ async function salvarApt(){
         row.log_json=(row.log_json||[]).concat([{ data:hojeBr(),
           texto:'C\u00f3digo ajustado de '+antigo+' para '+novo+' \u2014 o anterior j\u00e1 existia neste empreendimento.',
           tipo:'sistema' }]);
-        ({ error } = await sb.from('apontamentos').upsert(row, { onConflict:'empreendimento_id,id' }));
+        error=await _aptGravar(row, true);
         if(!error) alert('O c\u00f3digo '+antigo+' j\u00e1 estava em uso. Este apontamento foi salvo como '+novo+'.');
       }
     }
