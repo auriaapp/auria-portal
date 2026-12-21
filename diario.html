@@ -1420,6 +1420,7 @@ function atAbrirEd(){
   AE.participantes=AE.participantes||[]; AE.itens=AE.itens||[]; AE._sujo=false; AE._parou=false;
   $('aeT').textContent=AT_TIT[AE.tipo]; $('aeCod').textContent=AE.codigo+(AE.revisao>0?' · '+atRev(AE):''); atStatus('rascunho'); $('aeExc').textContent=AE.revisao>0?'Descartar revisão':'Excluir rascunho';
   atEsq(); atDir(); $('ovAta').classList.add('on'); atCapCarregar();
+  if(AE.tipo!=='visita'&&!AT_PAVS){ const id=AE.id; atPavs().then(l=>{ if(l.length&&AE&&AE.id===id&&AE.itens.some(i=>i.pavimento)&&!$('aeDir').contains(document.activeElement)) atDir(); }); }
   if(!AE.titulo) setTimeout(()=>{ const t=$('aeTit'); if(t) t.focus(); },50);
 }
 function atStatus(t){ $('aeSt').textContent=t; }
@@ -1515,7 +1516,7 @@ function atDir(){
       <div class="top"><span class="seg">${tipos.map(t=>`<span class="${it.tipo===t[0]?'on':''}" onclick="atItem(${i},'tipo','${t[0]}',1)">${t[1]}</span>`).join('')}</span>
        ${(it.discs||[]).map((d,k)=>`<span class="pc d"><b class="disc" style="border:0;background:none;padding:0">${esc(d)}</b><button class="rm" onclick="AE.itens[${i}].discs.splice(${k},1);atSujo();atDir()">×</button></span>`).join('')}
        <select class="addp" onchange="if(this.value){(AE.itens[${i}].discs=AE.itens[${i}].discs||[]).push(this.value);atSujo();atDir()}"><option value="">+ disciplina</option>${discs.filter(d=>!(it.discs||[]).includes(d)).map(d=>`<option>${esc(d)}</option>`).join('')}</select>
-       ${a.tipo==='visita'&&(a.pavimentos||[]).length?`<select class="addp" onchange="atItem(${i},'pavimento',this.value)"><option value="">pavimento…</option>${a.pavimentos.map(p=>`<option${it.pavimento===p?' selected':''}>${esc(p)}</option>`).join('')}</select>`:''}
+       ${(a.tipo==='visita'?(a.pavimentos||[]).length:it.pavimento)?`<select class="addp" onchange="atItem(${i},'pavimento',this.value)"><option value="">${a.tipo==='visita'?'pavimento…':'sem pavimento'}</option>${(a.tipo==='visita'?a.pavimentos:atPavOps(a,[it.pavimento])).map(p=>`<option${it.pavimento===p?' selected':''}>${esc(p)}</option>`).join('')}</select>`:''}
        <span style="margin-left:auto;display:inline-flex;gap:2px"><button class="addp" title="Subir" onclick="atMover(${i},-1)"${i?'':' disabled'}>↑</button><button class="addp" title="Descer" onclick="atMover(${i},1)"${i<a.itens.length-1?'':' disabled'}>↓</button><button class="addp" title="Excluir item" onclick="atItemTirar(${i})">×</button></span></div>
       <textarea class="inp" placeholder="O que foi ${a.tipo==='visita'?'visto':'tratado'}…" oninput="atItem(${i},'texto',this.value)">${esc(it.texto||'')}</textarea>
       <div class="bt">${pede?`Responsável <select class="inp" onchange="atResp(${i},this.value)"><option value="">— escolher —</option>${pres.map(x=>`<option value="${esc(x.id)}"${it.resp_id===x.id?' selected':''}>${esc(x.nome)}${x.disc?' · '+esc(x.disc):x.externo?' · externo':''}</option>`).join('')}</select>
@@ -1916,6 +1917,15 @@ function atCapAviso(a){
   return `<div class="aviso az"><svg class="ic" style="margin-top:2px"><use href="#i-cam"/></svg><div>${n?`<b>${n} captura${n>1?'s':''} a detalhar.</b> Em <b>Editar</b>, elas aparecem no alto da coluna da esquerda para virar itens.`:''}${f?`${n?'<br>':''}<b>${f} ainda neste aparelho</b>, sobe${f>1?'m':''} quando houver sinal.`:''}</div></div>`;
 }
 
+// item 22: na reunião o pavimento é opcional e a lista vem do cadastro do empreendimento (a visita usa os pavimentos visitados)
+let AT_PAVS=null;
+async function atPavs(){
+  if(AT_PAVS) return AT_PAVS;
+  try{ const {data,error}=await sb.from('cde_pavimento_auria').select('nome,ordem').eq('empreendimento_id',EMP.id).eq('ativo',true).in('tipo',['pavimento','grupo']).order('ordem'); if(!error) AT_PAVS=[...new Set((data||[]).map(p=>(p.nome||'').trim()).filter(Boolean))]; }catch(_){}
+  return AT_PAVS||[];   // sem sinal: fica só "outro…" e tenta de novo na próxima
+}
+function atPavOps(a, mais){ return [...new Set([...(a.tipo==='visita'?(a.pavimentos||[]):(AT_PAVS||[])), ...(mais||[])].filter(Boolean))]; }
+
 // ── tela Capturar ──
 async function capAbrir(id){
   const a=ATAS.find(x=>x.id===id); if(!a||a.estado!=='rascunho') return;
@@ -1924,13 +1934,13 @@ async function capAbrir(id){
   const ult=CAP.lista.slice().sort((x,y)=>x.capturado_em<y.capturado_em?1:-1).find(c=>c.pavimento); if(ult&&a.tipo==='visita') CAP.pav=ult.pavimento;
   $('cpCod').innerHTML=`<b>${esc((EMP.codigo||'').toUpperCase())}</b> · ${esc(a.codigo)}`;
   $('cpOv').classList.add('on'); document.body.classList.add('capOn'); capRender(); capSubir();
+  if(a.tipo!=='visita'&&!AT_PAVS) atPavs().then(()=>{ if(CAP&&CAP.ata.id===id&&$('cpPavOutro').style.display==='none') capRender(); });
 }
 function capFechar(){ capPanFechar(); $('cpOv').classList.remove('on'); document.body.classList.remove('capOn'); CAP=null; atCapContar(); }
 async function capRender(){
   if(!CAP) return; const a=CAP.ata, fila=(await capFila()).filter(x=>x.ata===a.id); if(!CAP) return;
   const vis=a.tipo==='visita', pend=fila.filter(x=>!x.erro).length, err=fila.filter(x=>x.erro).length;
-  $('cpPavW').style.display=vis?'':'none';
-  if(vis){ const pv=[...new Set([...(a.pavimentos||[]), ...CAP.lista.map(c=>c.pavimento), CAP.pav].filter(Boolean))];
+  { const pv=atPavOps(a,[...CAP.lista.map(c=>c.pavimento), CAP.pav]);
     $('cpPav').innerHTML=`<option value="">sem pavimento</option>${pv.map(p=>`<option${p===CAP.pav?' selected':''}>${esc(p)}</option>`).join('')}<option value="__outro">outro…</option>`; }
   $('cpOff').innerHTML=(!navigator.onLine?'<b>sem sinal</b>':'')+(pend?`${!navigator.onLine?' · ':''}${pend} aguardando envio`:'')+(err?` · <b style="color:var(--er)">${err} não entr${err>1?'aram':'ou'}</b>`:'');
   const ITS=new Set((a.itens||[]).map(i=>i.id)), nIt=id=>(a.itens||[]).findIndex(i=>i.id===id)+1;
@@ -1952,7 +1962,7 @@ async function capRender(){
         : (x.item_id&&ITS.has(x.item_id)?`<span class="okk">✓ no item ${nIt(x.item_id)}</span>`:'');
       return `<div class="cpi${x.erro?' erro':''}">${foto?`<img data-cap="${esc(x.id)}" alt="">`:'<span class="nt"><svg class="ic"><use href="#i-edit"/></svg></span>'}
         <div><div class="h"><b>${capHora(x.capturado_em)}</b>${x.pavimento?' · '+esc(x.pavimento):''} ${tp}</div><div class="tx">${x.nota?esc(x.nota):'<i>(sem nota)</i>'}</div><div class="s">${st}</div></div></div>`; }).join('')
-    : `<div class="vazio" style="padding:40px 16px">Cada toque na câmera guarda uma foto com a hora${vis?' e o pavimento':''}.<br><b>Nota</b> guarda um tópico curto (dá para ditar pelo 🎤 do teclado).<br>Sem sinal, tudo fica no aparelho e sobe depois.</div>`;
+    : `<div class="vazio" style="padding:40px 16px">Cada toque na câmera guarda uma foto com a hora${vis?' e o pavimento':' e, se você escolher no alto, o pavimento'}.<br><b>Nota</b> guarda um tópico curto (dá para ditar pelo 🎤 do teclado).<br>Sem sinal, tudo fica no aparelho e sobe depois.</div>`;
   $('cpFeed').querySelectorAll('img[data-cap]').forEach(im=>{ const t=todos.find(y=>y.x.id===im.dataset.cap); if(!t) return;
     if(t.x.blob){ im.src=CAP_URL[t.x.id]||(CAP_URL[t.x.id]=URL.createObjectURL(t.x.blob)); }
     else atUrl(t.x.foto_path).then(u=>im.src=u).catch(()=>{}); });
