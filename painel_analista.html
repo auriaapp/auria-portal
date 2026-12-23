@@ -22,6 +22,8 @@
 })();
 </script>
 <script src="auria_busy.js"></script>
+<script src="auria_dia_simbolos.js?v=1"></script>
+<script src="auria_diario_resumo.js?v=1"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   :root{
@@ -419,16 +421,15 @@
   .fx-eq h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}
   .fx-eq p{margin:0 0 10px;font-size:12.5px;line-height:1.5}
   .fx-eq p:last-child{margin-bottom:0}
-  .fx-ev{list-style:none;margin:0;padding:0}
-  .fx-ev li{display:flex;gap:10px;padding:7px 0;border-top:1px solid var(--line);font-size:12.5px;line-height:1.4}
-  .fx-ev li:first-child{border-top:none;padding-top:0}
-  .fx-ev .q{color:var(--mut);white-space:nowrap;font-size:11.5px;min-width:78px}
   .fx-n{font-family:var(--mono);font-weight:700;font-variant-numeric:tabular-nums}
   .fx-n.zero{color:var(--mut);font-weight:400}
   .fx-n.rec{background:var(--accent);color:#231703;border-radius:8px;padding:1px 7px}
   .fx-n.ana{color:var(--warn)} .fx-n.lib{color:var(--ok)}
   .cd-tbl tbody tr.fx-off td{color:var(--mut)}
-  @media (max-width:1100px){ .fx{grid-template-columns:1fr} }
+  /* Diário no empreendimento em foco (item 10 do Diário): linha do tempo → Diário + Equipe → Pipeline */
+  .fx2{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;margin-bottom:14px;align-items:start}
+  .fx2>.fx-box{margin:0}
+  @media (max-width:1100px){ .fx{grid-template-columns:1fr} .fx2{grid-template-columns:minmax(0,1fr)} }
   /* Pipeline do CDE (item 11 do Diário, 2026-12-06): linha por disciplina + barra empilhada */
   body{--pp-ana:#5B7FA6;--pp-dev:#D98B8B}
   body.dark{--pp-ana:#7C9CC4;--pp-dev:#E59A9A}
@@ -956,6 +957,7 @@ const sb = window.supabase.createClient(
 
 let USER=null, PERFIL=null, EMPS=[], APTS=[], SOLICIT={}, MSG_NOVAS=0, PRAZOS7=0, NF_VALOR=0;
 let NF_PARCS=[];                  // parcelas solicitadas (NF a autorizar), com empreendimento
+let DIA_CRIT={};                  // emp_id → registros críticos em aberto no Diário (bolinha do botão Diário)
 let CDE_DOCS_EMP={};              // emp_id → { docs, discs:Set, rec:[revisões S0], ana:n }
 let CTX={ grupo:null, construtoras:[] };
 let PA_EMP='', PA_DISC='', PA_FILTRO='', PA_BUSCA='', PA_LIMITE=40;
@@ -1044,6 +1046,7 @@ async function boot(){
   };
   window.__ajudaCfg={ sb, papel:'analista', pagina:'Painel da Coordenação', acoes:AJUDA_ACOES, contexto:()=>({ empreendimento: PA_EMP ? empRotulo(empPorId(PA_EMP)) : '', extra: 'aba: '+PA_ABA }) }; if(window.AuriaAjuda) AuriaAjuda.init(window.__ajudaCfg);   // item 52 (o script carrega no fim do body; se ainda não carregou, ele lê __ajudaCfg)
   carregarImplantacao().then(()=>{ try{ paCards(); }catch(_){ } });   // item 47: checklist no card
+  if(window.AuriaDiaResumo) AuriaDiaResumo.criticos(sb, EMPS.map(e=>e.id)).then(n=>{ DIA_CRIT=n; try{ paCards(); }catch(_){ } }).catch(e=>console.warn('críticos do diário',e));
 
   // Painéis internos viram filhos do painel de abas (abrem abaixo, não por cima).
   $('abaPanel').appendChild($('ov')); $('abaPanel').appendChild($('ovForn'));
@@ -1451,7 +1454,8 @@ function paCards(){
   const externos=e=>APTS.filter(a=>a.status!=='Resolvido' && ['obra','projetista','setor'].includes(a.criado_por_papel||'') && aptEmp(a)===e).length;
   const diretos=(e,vis,s)=>{
     const q=encodeURIComponent(e.id), bf=(txt,fn)=>'<button class="cd-btn" onclick="event.stopPropagation();'+fn+'">'+txt+'</button>';
-    return bf('Cronograma',"paCronograma('"+e.id+"')") + btn('','Apontamentos'+bdg(externos(e)),'bi.html?emp_id='+q) + avisoSel(e.id)
+    return bf('Cronograma',"paCronograma('"+e.id+"')") + btn('','Apontamentos'+bdg(externos(e)),'bi.html?emp_id='+q)
+      + '<button class="cd-btn" title="Diário do Projeto'+(DIA_CRIT[e.id]?' · '+DIA_CRIT[e.id]+' crítico'+(DIA_CRIT[e.id]>1?'s':'')+' em aberto':'')+'" onclick="event.stopPropagation();AuriaDiaResumo.abrir(\''+e.id+'\')">Diário'+bdg(DIA_CRIT[e.id])+'</button>' + avisoSel(e.id)
       + (vis ? bf(silenciado(e.id)?'&#128276; Ativar avisos':'&#128277; Silenciar', "paSilenciar('"+e.id+"',"+(silenciado(e.id)?'false':'true')+")")
              : bf('Contratos'+bdg(s&&s.nf),"abrirEmp('"+e.id+"');setTimeout(function(){abrirEmpContratos('"+e.id+"')},60)")
              + bf('Acessos',"abrirEmp('"+e.id+"');setTimeout(function(){abrirEmpAcessos('"+e.id+"')},60)"));
@@ -1646,8 +1650,8 @@ function abrirEmp(id){
   loadFoco(e.id);
 }
 // ── Empreendimento em foco (item 31) ─────────────────────────────────────────
-//  Três blocos: pipeline do CDE por disciplina (onde a decisão está travada),
-//  equipe (papel e nível de quem está na obra) e últimos eventos. Tudo por ID.
+//  Linha do tempo e resumo do Diário (auria_diario_resumo.js), equipe (papel e nível
+//  de quem está na obra) e pipeline do CDE por disciplina. Tudo por ID.
 var FX_EMP=null, FX_STATUS_ANA=['S1','S2','S3','S4'], FX_STATUS_LIB=['A1','B1'];
 // Item 51: disciplinas ATIVAS do empreendimento (cde_emp_disciplina_auria)
 var FX_ATIVAS={};
@@ -1680,18 +1684,16 @@ async function loadFoco(id){
   const box=$('peFoco'); box.innerHTML='<div class="load" style="padding:30px">Carregando o empreendimento…</div>';
   // Toda resposta vira array (erro/RLS → lista vazia, nunca quebra a tela).
   const q=(p)=>Promise.resolve(p).then(r=>({data:Array.isArray(r&&r.data)?r.data:[]})).catch(()=>({data:[]}));
-  const [rConv,rDocs,rDF,rAcc,rObra,rAna,rEv,rAtv,rAptEv]=await Promise.all([
+  // Diário (linha do tempo + resumo) carrega junto, mas desenha depois: não segura o resto da tela
+  const pDia=window.AuriaDiaResumo ? AuriaDiaResumo.carregar(sb, id, {discCod, discNome:discFullName}).catch(e=>{ console.warn('diário',e); return null; }) : Promise.resolve(null);
+  const [rConv,rDocs,rDF,rAcc,rObra,rAna,rAtv]=await Promise.all([
     q(sb.rpc('cde_convencao',{p_emp:id})),
     q(sb.from('cde_documento_auria').select('id,codigo,disciplina,fornecedor_id,cde_revisao_auria(id,revisao,status,recebido_em)').eq('empreendimento_id',id).eq('arquivado',false)),
     q(sb.from('disciplina_fornecedor_auria').select('id,disciplina,fornecedor_id').eq('empreendimento_id',id)),
     q(sb.rpc('cde_acessos_do_emp',{p_emp:id})),
     q(sb.from('obra_empreendimento_auria').select('usuario_id,nivel,ativo').eq('empreendimento_id',id)),
     q(sb.from('analista_empreendimento_auria').select('analista_id,papel,ativo').eq('empreendimento_id',id).eq('ativo',true)),
-    q(sb.from('cde_evento_auria').select('acao,de_status,para_status,usuario_nome,quando,cde_revisao_auria!inner(revisao,cde_documento_auria!inner(codigo,empreendimento_id))')
-        .eq('cde_revisao_auria.cde_documento_auria.empreendimento_id',id).order('quando',{ascending:false}).limit(12)),
     q(sb.from('cde_emp_disciplina_auria').select('id,disciplina').eq('empreendimento_id',id)),   // item 51: disciplinas ativas
-    // Últimos eventos: apontamentos DESTE empreendimento, inclusive resolvidos (APTS só tem os abertos)
-    q(sb.from('apontamentos').select('id,id_num,titulo,disciplina,criado_por_nome,criado_por_papel,data_criacao').eq('empreendimento_id',id).not('data_criacao','is',null).limit(3000)),
   ]);
   if(FX_EMP!==id) return;   // trocou de empreendimento no meio
   await carregarFornecedoresLeve();
@@ -1781,19 +1783,11 @@ async function loadFoco(id){
     +(souVisualizador(id)?'':'<button class="cd-btn" onclick="abrirEmpAcessos(\''+id+'\')">Gerir acessos</button>')
     +'</div>';
 
-  // ── Últimos eventos: CDE + apontamentos deste empreendimento ──
-  const ACAO={recebeu:'Arquivo recebido',analisou:'Em análise',liberou:'Liberado para obra',devolveu:'Devolvido ao projetista',substituiu:'Revisão substituída',baixou:'Download'};
-  const evs=(rEv.data||[]).map(ev=>({ q:ev.quando, t:(ACAO[ev.acao]||ev.acao)+' — <span class="cod" style="color:var(--navy)">'+esc(ev.cde_revisao_auria&&ev.cde_revisao_auria.cde_documento_auria?ev.cde_revisao_auria.cde_documento_auria.codigo:'')+'</span> '+esc(ev.cde_revisao_auria?ev.cde_revisao_auria.revisao||'':'')+(ev.usuario_nome?' <span class="mut">· '+esc(ev.usuario_nome)+'</span>':'') }));
-  (rAptEv.data||[]).filter(a=>a.data_criacao).forEach(a=>{
-    const quem=a.criado_por_nome?(' <span class="mut">· '+esc(a.criado_por_nome)+(['obra','projetista','setor'].includes(a.criado_por_papel||'')?' · '+a.criado_por_papel:'')+'</span>'):'';
-    evs.push({ q:a.data_criacao, t:'Apontamento aberto — <span class="cod" style="color:var(--navy)">'+esc(aptCod(a))+'</span> '+esc(a.titulo||'')+quem });
-  });
-  evs.sort((a,b)=>String(b.q).localeCompare(String(a.q)));
-  const fmtQ=q=>{ const d=new Date(q); return isNaN(d)?'':d.toLocaleDateString('pt-BR')+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); };
-  const eventos='<div class="fx-box"><div class="fx-sec" style="margin-bottom:6px"><h2 class="cd-sec">Últimos eventos</h2><span class="cd-hint">o que aconteceu neste empreendimento</span></div>'
-    +(evs.length?'<ul class="fx-ev">'+evs.slice(0,12).map(v=>'<li><span class="q">'+fmtQ(v.q)+'</span><span>'+v.t+'</span></li>').join('')+'</ul>':'<span class="mut" style="font-size:12.5px">Nada registrado ainda.</span>')+'</div>';
-
-  box.innerHTML='<div class="fx"><div>'+pipeline+'</div><div>'+equipe+eventos+'</div></div>';
+  // "Últimos eventos" virou o resumo do Diário (mockups/painel_diario_resumo.html, aprovado 2026-12-06)
+  box.innerHTML='<div id="fxLinha" data-dr-linha></div><div class="fx2"><div class="fx-box" id="fxDia"><span class="cd-hint">Carregando o Diário…</span></div>'+equipe+'</div>'+pipeline;
+  pDia.then(D=>{ if(FX_EMP!==id) return; const a=$('fxLinha'), b=$('fxDia'); if(!a||!b) return;
+    if(!D){ a.innerHTML=''; b.innerHTML='<span class="cd-hint">Não foi possível carregar o Diário agora.</span>'; return; }
+    AuriaDiaResumo.linha(a,D); AuriaDiaResumo.resumo(b,D); });
   // Se Contratos/Acessos já estavam abertos (veio do botão do card), o foco acabou de
   // empurrá-los para baixo: leva a tela até eles de novo.
   if($('peTabsWrap').style.display==='block') rolarAte('peTabsWrap');
