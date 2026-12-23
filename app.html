@@ -1675,6 +1675,19 @@ html[data-tema=claro] .rvShAv{color:#92610A}
 .rvAsk{position:fixed;inset:0;z-index:9500;background:rgba(8,14,26,.55);display:flex;align-items:center;justify-content:center}
 .rvAsk .bx{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:18px 20px;width:min(420px,92vw);color:var(--txt);box-shadow:0 24px 60px rgba(0,0,0,.5)}
 .rvAsk .bx b{font-size:14px}
+/* E1a · fila local: aviso único na barra de abas (amarelo, não vermelho: nada se perdeu) + janela de recuperação + "aguardando envio" no card */
+@media (min-width:821px){ #rvAnBar{display:flex;align-items:center;gap:8px} #rvAnBar>#rvAnTabs{flex:1} }
+#aufAviso{flex:none;font:inherit;font-size:11px;font-weight:600;border:none;border-radius:5px;padding:3px 8px;white-space:nowrap;cursor:pointer;background:rgba(233,180,76,.13);color:#E9B44C}
+#aufAviso.env{background:rgba(127,179,211,.13);color:#7FB3D3}
+html[data-tema=claro] #aufAviso{background:rgba(183,121,31,.12);color:#B7791F}
+html[data-tema=claro] #aufAviso.env{background:rgba(30,58,95,.1);color:#1E3A5F}
+.rvAsk .bx.aufBx{width:min(460px,92vw)}
+.aufLs{max-height:260px;overflow:auto;margin:10px 0 12px}
+.aufIt{padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-top:6px;font-size:12.5px}
+.aufIt small{display:block;color:var(--mut);font-size:11.5px;margin-top:3px;line-height:1.35}
+.aufIt .er{color:#F87171} html[data-tema=claro] .aufIt .er{color:#A32D2D}
+.aufAc{display:flex;gap:6px;align-items:center}
+.ap-card4 .fl4{color:#E9B44C} html[data-tema=claro] .ap-card4 .fl4{color:#B7791F}
 /* abas por tipo nos achados */
 .rvTpTabs{display:flex;gap:2px;border-bottom:1px solid #2C3B5C;margin:0 0 8px;overflow-x:auto}
 .rvTpTabs button{flex:none;border:none;background:none;color:#8CA0C4;font:inherit;font-size:11.5px;font-weight:600;padding:6px 8px;cursor:pointer;white-space:nowrap}
@@ -2701,6 +2714,7 @@ async function boot(){
     ? '<option value="">— selecione —</option>'+EMPS.map(e=>`<option value="${e.id}">${esc(e.nome)}</option>`).join('')
     : '<option value="">Nenhum empreendimento atribuído</option>';
   $('loading').style.display='none'; $('app').style.display='flex';
+  aufIniciar();   // E1a: fila local (e a janela do que sobrou de antes)
   // Contexto vindo do portal: ?emp=<id> já entra no empreendimento certo.
   const _qs=new URLSearchParams(location.search);
   const _empUrl=_qs.get('emp');
@@ -4999,9 +5013,10 @@ function fornEmails(d, dim){
 const fornEmails_=(d,dim)=>fornEmails(d,dim);
 function fornSemModelador(d){ const f=FORN_DISC[d]; return !!(f && f.emailsBim && !f.emailsBim.length); }
 
+let APTS_EMP=null;   // E1a: de qual empreendimento é a lista que está na memória
 async function carregarApts(){
-  APTS=[];
-  if(!EMP){ renderListaApts(); renderPins(); return; }
+  if(!EMP){ APTS=[]; APTS_EMP=null; renderListaApts(); renderPins(); return; }
+  if(APTS_EMP!==EMP.id) APTS=[];   // outro empreendimento: não mostra a lista do anterior
   try{
     // Escopo por empreendimento_id (uuid) — não por nome. Nome se repete
     // entre empresas, e a RLS já foi migrada para o id em
@@ -5010,12 +5025,13 @@ async function carregarApts(){
     const { data, error }=await sb.from('apontamentos')
       .select('*').eq('empreendimento_id', EMP.id).limit(1000);
     if(error) throw error;
-    APTS=data||[];
+    APTS=data||[]; APTS_EMP=EMP.id;
     await f3dEstNomes();   // E3b
     try{ await aptPendCarregar(); }catch(_){}   // item 113 F2
     try{ await aptVincCarregar(); }catch(_){}   // item 113 F4
     if(APP_PJ) await pjCarregarMarcas();
-  }catch(e){ console.error('carregarApts:', e.message||e); }
+  }catch(e){ console.error('carregarApts:', e.message||e); }   // sem internet: a lista que já estava na tela continua (E1a)
+  try{ await _aufMesclar(); }catch(_){}
   popularFiltroDisc(); renderListaApts(); renderPins(); renderDrawings(); renderSideRight();
 }
 
@@ -8281,7 +8297,7 @@ function _aptEstTag(a){
 }
 async function f3dEstCompartilhar(a){   // depois de salvar
   const ids=[..._estDosPins(a).keys()]; if(!ids.length || APP_PJ || a.visibilidade==='Coordenação') return;
-  const r=await sb.rpc('ifc_estudo_compartilhar_apt',{ p_emp:EMP.id, p_apt:a.id });
+  const r=await sb.rpc('ifc_estudo_compartilhar_apt',{ p_emp:a.empreendimento_id||EMP.id, p_apt:a.id });
   if(r.error){ console.warn('compartilhar estudo:', r.error); setTimeout(()=>rvAviso('Apontamento salvo, mas o estudo não foi compartilhado com o projetista: '+(r.error.message||'')), 300); return; }
   (r.data||[]).forEach(id=>{ Object.values(F3D_ESTS).flat().forEach(e=>{ if(e.id===id) e.compartilhado=true; }); Object.values(F3D_EST).forEach(e=>{ if(e.id===id) e.compartilhado=true; }); });
 }
@@ -12256,8 +12272,10 @@ function mobPrancha(){
 function abrirAptIdx(i){
   const a=APTS[i]; if(!a) return;
   APT_EDIT=JSON.parse(JSON.stringify(a)); APT_EDIT._novo=false;
+  if(!a._fila) APT_EDIT._base=JSON.parse(JSON.stringify(a));   // E1a: versão de quando o editor abriu (salvar sem internet manda só o que mudou)
   _drwAbrir(APT_EDIT);   // desenhos: referencial da prancha → base (a edição trabalha na base)
-  APT_IMGS=(a.imagens_json||[]).map(u=>({url:u}));
+  APT_IMGS=(a.imagens_json||[]).map(u=>String(u).startsWith('data:') ? { data:u } : { url:u });   // E1a: foto da fila ainda não subiu
+  if(a._fila) (APT_EDIT.anexos_json||[]).forEach((x,i)=>{ const o=(a.anexos_json||[])[i]; if(o&&o._file) x._file=o._file; });   // o clone em JSON perde o arquivo
   abrirEditor();
   // Apontamento com pin 3D → abre o painel BIM já no modelo certo.
   // MAS: se estamos em F3D_MODO (visualizador novo) OU se o ponto é do F3D
@@ -12991,6 +13009,298 @@ function calcPrazos(parts){
            atrasado:maxAtraso>0, dias_atraso:maxAtraso };
 }
 
+// Linha do apontamento para o banco (mesmos campos que o sync do desktop envia). Usada no salvar e na fila (E1a).
+function _aptRow(a, imgs, anexos){
+  const px=calcPrazos(a.participantes);
+  return {
+    id:a.id, user_id:USER.id, empreendimento:EMP.nome, empreendimento_id:EMP.id, analista:USER.nome,
+    id_num:a.id_num||0, titulo:a.titulo, descricao:a.descricao, tipo:a.tipo,
+    disciplina:a.disciplina,
+    // Frente do problema. O objeto acima é uma lista EXPLÍCITA de colunas —
+    // sem estas duas linhas, dimensao/grupo_id seriam descartados em
+    // silêncio e todo apontamento BIM nasceria marcado como 2D.
+    dimensao: a.dimensao || '2d',
+    grupo_id: a.grupo_id || a.id,
+    // Na frente BIM não há prancha: usar a que estiver aberta carimbaria uma
+    // prancha alheia no apontamento.
+    prancha_nome: (a.dimensao==='bim')
+      ? (a._modeloNome||'')
+      : (a._semLocal ? '' : ((PRANCHA&&(PRANCHA.codigo||PRANCHA.arquivo_nome))||'')),
+    obs_coord:(a.log_json||[]).filter(e=>e.tipo!=='sistema'),
+    status:a.status, prioridade:a.prioridade, visibilidade:a.visibilidade||'Projeto', cobranca_pausada:!!a.cobranca_pausada,
+    etapa:a.etapa||'', local_txt:a.local_txt||'', data_criacao:a.data_criacao||hojeBr(),
+    prazo_min:px.prazo_min, conclusao:px.conclusao, atrasado:px.atrasado, dias_atraso:px.dias_atraso,
+    participantes:a.participantes, log_json:a.log_json||[], imagens_json:imgs, anexos_json:anexos,
+    pontos_json:a.pontos_json||[], drawings_json:_drwGravar(a),
+    prancha_id:a.prancha_id||null,
+    analise_origem_id: a.analise_origem_id || undefined,   // item 110 F2: análise onde nasceu
+    // Se a prancha veio do CDE, marca em qual revisão o apontamento nasceu.
+    // Só grava em CRIAÇÃO — edições posteriores não sobrescrevem a origem.
+    cde_revisao_id: (a._novo && a.cde_revisao_id) ? a.cde_revisao_id : undefined
+  };
+}
+// ── E1a · Fila local do apontamento (UX41 / R3-10; estudo de UX: 3ª rodada 02 e 08.4/08.5, 6ª rodada seção 03) ──
+// O apontamento salvo sem internet (ou cuja gravação cai no meio) fica num banco pequeno DENTRO do navegador
+// (IndexedDB 'auria_fila_v1'), por usuário, junto com as fotos e os anexos que ainda não subiram. Nada vai ao
+// banco do Auria antes de chegar inteiro. Sobe sozinho, na ordem em que foi feito:
+//   (1) na hora em que a conexão volta (evento 'online');
+//   (2) a cada 15 s enquanto houver item (o 'online' às vezes chega antes de a internet funcionar: Wi-Fi sem internet);
+//   (3) quando a aba volta à frente (notebook que acordou).
+// O que sobrou de uma sessão ANTERIOR (App fechado com item pendente) não sobe sozinho: ao abrir o App aparece a
+// janela "Trabalho que não chegou ao servidor" (Enviar agora · Depois · Descartar). Duas abas abertas não enviam o
+// mesmo item duas vezes (navigator.locks). EDIÇÃO sobe por campo, não a linha inteira: só vai o que a pessoa mudou
+// (comparado com _base, a versão de quando o editor abriu). Campo que outra pessoa também mudou nesse meio tempo não
+// é gravado sozinho: o item fica retido e a janela diz quais são. Fora da E1a: apontamento do projetista
+// (pjSalvarApt), mensagens, exclusão sem internet, análises e marcações (E1c).
+const AUF={ db:null, n:0, retidos:0, subindo:false, env:null, sessao:new Set(), liberados:false, mapa:new Map() };   // mapa: chave do item na fila → linha que chegou ao servidor
+// Campos que a pessoa edita (os de identidade e os calculados ficam de fora) e o nome deles para o aviso.
+const AUF_CAMPOS={ titulo:'título', descricao:'descrição', tipo:'tipo', disciplina:'disciplina', dimensao:'frente', status:'status', prioridade:'criticidade',
+  visibilidade:'visibilidade', cobranca_pausada:'cobrança', etapa:'etapa', local_txt:'local', participantes:'participantes e prazos', imagens_json:'imagens',
+  anexos_json:'anexos', pontos_json:'pins', drawings_json:'desenhos', prancha_id:'prancha' };
+// Texto igual para o mesmo conteúdo: ordem das chaves não conta; vazio, nulo e ausente são a mesma coisa.
+function _aufTxt(v){
+  const n=x=>{ if(Array.isArray(x)) return x.map(n);
+    if(x&&typeof x==='object'){ const o={}; Object.keys(x).sort().forEach(k=>{ const y=n(x[k]); if(y==null||y===''||y===false||(typeof y==='object'&&!Object.keys(y).length)||(k==='nivel'&&y==='Pendência')) return; o[k]=y; }); return o; }
+    return x; };
+  const r=n(v); return (r==null||r===''||r===false||(typeof r==='object'&&!Object.keys(r).length)) ? '' : JSON.stringify(r);
+}
+// a − b, contando repetidos (entradas do histórico).
+function _aufMenos(a,b){ const q=new Map(); (b||[]).forEach(e=>{ const k=_aufTxt(e); q.set(k,(q.get(k)||0)+1); });
+  return (a||[]).filter(e=>{ const k=_aufTxt(e), n=q.get(k)||0; if(n){ q.set(k,n-1); return false; } return true; }); }
+const AUF_SEM_REDE=new Error('sem conexão');
+function aufAbrir(){
+  if(AUF.db) return Promise.resolve(AUF.db);
+  return new Promise((ok,ko)=>{ let r; try{ r=indexedDB.open('auria_fila_v1',1); }catch(e){ return ko(e); }
+    r.onupgradeneeded=()=>{ const d=r.result; if(!d.objectStoreNames.contains('itens')) d.createObjectStore('itens',{ keyPath:'k', autoIncrement:true }); };
+    r.onsuccess=()=>{ AUF.db=r.result; ok(AUF.db); }; r.onerror=()=>ko(r.error); });
+}
+async function aufPor(it){ const db=await aufAbrir(); return new Promise((ok,ko)=>{ const tx=db.transaction('itens','readwrite'), rq=tx.objectStore('itens').put(it);
+  rq.onsuccess=()=>{ it.k=rq.result; }; tx.oncomplete=()=>ok(it.k); tx.onerror=()=>ko(tx.error); tx.onabort=()=>ko(tx.error); }); }
+// Durante o envio: grava o andamento só se a pessoa não salvou de novo o mesmo item nesse meio tempo.
+async function aufAndar(it){ const db=await aufAbrir(); return new Promise((ok,ko)=>{ const tx=db.transaction('itens','readwrite'), st=tx.objectStore('itens'), rq=st.get(it.k);
+  rq.onsuccess=()=>{ const r=rq.result; if(r && r.editado===it.editado) st.put(it); }; tx.oncomplete=()=>ok(); tx.onerror=()=>ko(tx.error); tx.onabort=()=>ko(tx.error); }); }
+// Chegou ao servidor: sai da fila. Se foi salvo de novo durante o envio, o que ficou vira uma edição do que acabou de chegar.
+async function aufConcluir(it, idFila){ const db=await aufAbrir(); let resta=false;
+  return new Promise((ok,ko)=>{ const tx=db.transaction('itens','readwrite'), st=tx.objectStore('itens'), rq=st.get(it.k);
+    rq.onsuccess=()=>{ const r=rq.result; if(!r) return; if(r.editado===it.editado){ st.delete(it.k); return; }
+      resta=true; r.novo=false; r.base=it.row; r.mk=r.ata=r.diario=r.diarioAta=null; if(r.row.grupo_id===idFila) r.row.grupo_id=it.row.grupo_id; r.row.id=it.row.id; r.row.id_num=it.row.id_num; st.put(r); };
+    tx.oncomplete=()=>{ if(!resta) AUF.sessao.delete(it.k); ok(resta); }; tx.onerror=()=>ko(tx.error); tx.onabort=()=>ko(tx.error); }); }
+async function aufTirar(k){ const db=await aufAbrir(); return new Promise((ok,ko)=>{ const tx=db.transaction('itens','readwrite'); tx.objectStore('itens').delete(k);
+  tx.oncomplete=()=>{ AUF.sessao.delete(k); ok(); }; tx.onerror=()=>ko(tx.error); }); }
+// Só os itens de quem está logado (o computador pode ser dividido), na ordem em que foram feitos.
+async function aufTodos(){ if(!USER||!window.indexedDB) return []; const db=await aufAbrir(); return new Promise((ok,ko)=>{ const rq=db.transaction('itens').objectStore('itens').getAll();
+  rq.onsuccess=()=>ok((rq.result||[]).filter(x=>x.user===USER.id).sort((a,b)=>a.k-b.k)); rq.onerror=()=>ko(rq.error); }); }
+async function _aufItemApt(a){ if(!a || !a._filaK) return null; try{ return (await aufTodos()).find(x=>x.k===a._filaK)||null; }catch(_){ return null; } }
+// Falha de REDE (vai para a fila) × erro do servidor (permissão, dado inválido: mostra o erro, como hoje).
+function aufEhRede(e){
+  if(e===AUF_SEM_REDE || !navigator.onLine) return true;
+  const m=String((e&&(e.message||e.details||e.error_description))||e||'');
+  return /Failed to fetch|NetworkError|Load failed|fetch failed|Network request failed|ERR_INTERNET_DISCONNECTED|ERR_NETWORK|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION/i.test(m);
+}
+// Salvar sem conexão: guarda o apontamento completo (linha + fotos/anexos pendentes) e segue o trabalho.
+// comRede = o item já estava na fila (ou acabou de subir) e foi editado de novo: segue pelo mesmo caminho e sobe em seguida.
+async function aptParaFila(a, comRede){
+  const ant=await _aufItemApt(a), subiu=(!ant && a._fila) ? AUF.mapa.get(a._filaK) : null;
+  if(subiu){ if(a.grupo_id===a.id) a.grupo_id=subiu.grupo_id; a.id=subiu.id; a.id_num=subiu.id_num; }   // chegou enquanto o editor estava aberto (o código pode ter mudado)
+  const base=ant ? (ant.base||null) : subiu ? subiu : (a._novo||a._fila) ? null : (a._base||null);
+  const cp=x=>x ? JSON.parse(JSON.stringify(x)) : null, mk=a._mkOrigem, ata=a._ataItem;
+  const it={ tipo:'apt', user:USER.id, emp:EMP.id, empNome:EMP.nome, criado:ant?ant.criado:Date.now(), editado:Date.now(),
+    novo: ant ? ant.novo : !!a._novo, diario:(a._diario&&a._novo&&!a._diario.ata) ? a._diario.id : (ant?ant.diario:null),
+    diarioAta:(a._diario&&a._novo&&a._diario.ata) ? { ata:a._diario.ata, item:a._diario.item } : (ant?ant.diarioAta:null), tent:0, erro:'',
+    base:cp(base), mk:cp(mk)||(ant?ant.mk:null), ata:cp(ata)||(ant?ant.ata:null),   // marcação/item da ata de origem: ligados quando o apontamento chegar
+    row:_aptRow(a, [], []),                                   // URLs de fotos/anexos entram na subida
+    imgs:APT_IMGS.map(im=>im.url ? { url:im.url } : { data:im.data }),
+    anx:(a.anexos_json||[]).map(x=>x.url ? { url:x.url, nome:x.nome, tipo:x.tipo, bytes:x.bytes } : { file:x._file, nome:x.nome, tipo:x.tipo, bytes:x.bytes }) };
+  if(ant){ it.k=ant.k; if(ant.novo) it.row.cde_revisao_id=ant.row.cde_revisao_id; }   // a revisão onde nasceu só vai na criação
+  await aufPor(it); AUF.sessao.add(it.k);
+  delete a._mkOrigem; delete a._ataItem;   // sem internet não dá para mexer na análise nem na ata agora
+  fecharApt();
+  await _aufMesclar(); renderListaApts(); renderPins(); try{ renderDrawings(); }catch(_){}
+  aufEstado();
+  if(!comRede) rvAviso('Sem conexão: '+a.id+' ficou guardado neste computador e sobe sozinho quando a internet voltar.');
+  if(mk && MK_FILA.length) setTimeout(mkFilaProx,300);
+  if(ata && REU_FILA.length) setTimeout(reuFilaProx,300);
+}
+// A lista e os pins mostram o que está na fila ("aguardando envio"), por cima do que veio do banco.
+async function _aufMesclar(){
+  if(!EMP||!USER||!window.indexedDB) return;
+  let its=[]; try{ its=await aufTodos(); }catch(e){ console.warn('fila:', e); return; }
+  aufContar(its);
+  // Saiu da fila sem recarregar a lista (excluído ou descartado sem internet): novo some; editado volta ao que era no servidor.
+  const ks=new Set(its.map(x=>x.k));
+  APTS=APTS.flatMap(x=>!x._filaK||ks.has(x._filaK) ? [x] : AUF.mapa.has(x._filaK) ? [Object.assign({}, x, { _fila:false, _filaK:null })] : x._sv ? [x._sv] : []);
+  its.filter(it=>it.tipo==='apt' && it.emp===EMP.id && it.row).forEach(it=>{
+    const j=APTS.findIndex(x=>x._filaK===it.k), i=j>=0 ? j : APTS.findIndex(x=>x.id===it.row.id), sv=(i>=0 && !it.novo) ? (APTS[i]._sv||APTS[i]) : null;   // mensagens e autoria não estão na linha da fila: ficam as do servidor
+    const r=Object.assign({}, sv||{}, Object.fromEntries(Object.entries(it.row).filter(([,v])=>v!==undefined)), { _fila:true, _filaK:it.k, _sv:sv,
+      imagens_json:it.imgs.map(x=>x.url||x.data),
+      anexos_json:it.anx.map(x=>x.url ? { url:x.url, nome:x.nome, tipo:x.tipo, bytes:x.bytes } : { nome:x.nome, tipo:x.tipo, bytes:x.bytes, _file:x.file }) });
+    if(j>=0 || (i>=0 && !it.novo)) APTS[i]=r; else if(i>=0) APTS.splice(i+1,0,r); else APTS.push(r);   // código repetido por outra pessoa: aparecem os dois até o meu ganhar outro
+  });
+}
+function aufContar(its){ AUF.n=its.length; AUF.retidos=its.filter(x=>(x.tent||0)>=3).length; }
+async function aufRecontar(){ try{ aufContar(await aufTodos()); await _aufMesclar(); renderListaApts(); renderPins(); renderDrawings(); }catch(_){} aufEstado(); }
+// Edição que esperava: compara com o servidor de agora e manda só os campos que a pessoa mudou.
+async function _aufSubirEdicao(it, row){
+  const onde=q=>q.eq('empreendimento_id',row.empreendimento_id).eq('id',row.id);
+  const { data:sv, error }=await onde(sb.from('apontamentos').select('*')).maybeSingle(); if(error) throw error;
+  if(!sv) throw Object.assign(new Error('foi excluído no servidor enquanto esperava. Enviar agora cria de novo.'), { retido:'excluido' });
+  const b=it.base, up={}, conf=[];
+  Object.keys(AUF_CAMPOS).forEach(c=>{ const eu=_aufTxt(row[c]), ele=_aufTxt(sv[c]);
+    if(eu===ele || (b && eu===_aufTxt(b[c]))) return;                 // já está igual, ou não fui eu que mudei
+    if(!b || ele!==_aufTxt(b[c])) conf.push(AUF_CAMPOS[c]);
+    up[c]=row[c]===undefined?null:row[c]; });
+  if(conf.length && !it.forcar) throw Object.assign(new Error('mudou no servidor enquanto esperava: '+conf.join(', ')+'. Enviar agora grava a sua versão.'), { retido:'conflito' });
+  if('participantes' in up) Object.assign(up, calcPrazos(row.participantes));
+  const novas=_aufMenos(_aufMenos(row.log_json, b?b.log_json:sv.log_json), b?_aufMenos(sv.log_json, b.log_json):[]);
+  if(novas.length){ up.log_json=(sv.log_json||[]).concat(novas); up.obs_coord=up.log_json.filter(e=>e.tipo!=='sistema'); }
+  if(!Object.keys(up).length) return;
+  const r=await onde(sb.from('apontamentos').update(up)).select('id'); if(r.error) throw r.error;
+  if(!(r.data||[]).length) throw new Error('sem permissão para alterar este apontamento.');
+}
+async function _aufSubirApt(it){
+  const row=it.row;
+  for(let i=0;i<it.imgs.length;i++){ const im=it.imgs[i]; if(im.url) continue;
+    const blob=await (await fetch(im.data)).blob();
+    const path=it.user+'/'+row.id+'/img_'+Date.now()+'_'+i+'.jpg';
+    const up=await sb.storage.from('apontamentos').upload(path, blob, { contentType:'image/jpeg', upsert:true });
+    if(up.error) throw new Error('upload de print: '+up.error.message);
+    im.url=sb.storage.from('apontamentos').getPublicUrl(path).data.publicUrl; delete im.data; await aufAndar(it);   // não sobe duas vezes
+  }
+  for(let i=0;i<it.anx.length;i++){ const x=it.anx[i]; if(x.url||!x.file) continue;
+    const nome=x.nome.normalize('NFD').replace(/[^\w.\-]+/g,'_');
+    const path=it.user+'/'+row.id+'/anx_'+Date.now()+'_'+nome;
+    const up=await sb.storage.from('apontamentos').upload(path, x.file, { contentType:x.tipo==='pdf'?'application/pdf':'application/acad', upsert:true });
+    if(up.error) throw new Error('upload de anexo '+x.nome+': '+up.error.message);
+    x.url=sb.storage.from('apontamentos').getPublicUrl(path).data.publicUrl; delete x.file; await aufAndar(it);
+  }
+  row.imagens_json=it.imgs.map(x=>x.url);
+  row.anexos_json=it.anx.filter(x=>x.url).map(x=>({ url:x.url, nome:x.nome, tipo:x.tipo, bytes:x.bytes }));
+  Object.assign(row, calcPrazos(row.participantes));   // atraso contado no dia em que chega
+  if(!it.novo) await _aufSubirEdicao(it, row);
+  else{
+    // Novo vai por INSERT (não upsert): se o código já existir, o upsert gravaria por cima do apontamento de outra pessoa.
+    let { error }=await sb.from('apontamentos').insert(row);
+    if(error && apontamentoIdDuplicado(error)){
+      // Já tinha chegado numa tentativa anterior e só a resposta se perdeu? Então é o mesmo: atualiza.
+      const ex=await sb.from('apontamentos').select('user_id,titulo,data_criacao').eq('empreendimento_id',row.empreendimento_id).eq('id',row.id).maybeSingle();
+      if(ex.error) throw ex.error;
+      if(ex.data && ex.data.user_id===row.user_id && ex.data.titulo===row.titulo && ex.data.data_criacao===row.data_criacao){
+        ({ error }=await sb.from('apontamentos').upsert(row, { onConflict:'empreendimento_id,id' }));
+      }else{
+        // Outra pessoa criou o mesmo código enquanto este aguardava: o servidor dá o próximo livre (item 134).
+        const pref=String(row.id||'').replace(/-\d+$/,'');
+        const r=await sb.rpc('apt_proximo_id',{ p_emp:row.empreendimento_id, p_pref:pref });
+        if(r.error||!r.data) throw (r.error||new Error('sem código livre'));
+        const antigo=row.id, novo=r.data;
+        if(row.grupo_id===antigo) row.grupo_id=novo;
+        row.id=novo; const m=String(novo).match(/-(\d+)$/); if(m) row.id_num=+m[1];
+        row.log_json=(row.log_json||[]).concat([{ data:hojeBr(), tipo:'sistema',
+          texto:'Código ajustado de '+antigo+' para '+novo+' — o anterior já existia neste empreendimento (foi criado enquanto este aguardava envio).' }]);
+        await aufAndar(it);
+        // Frente irmã que ainda está na fila (mesmo grupo) acompanha o código novo.
+        for(const o of await aufTodos()){ if(o.k!==it.k && o.emp===it.emp && o.row && o.row.grupo_id===antigo){ o.row.grupo_id=novo; await aufAndar(o); } }
+        ({ error }=await sb.from('apontamentos').insert(row));
+        if(!error) it._renomeado=antigo+' → '+novo;
+      }
+    }
+    if(error) throw error;
+  }
+  if(it.diario){ try{ const rv=await sb.rpc('diario_vincular_apt',{ p_item:it.diario, p_apt:row.id }); if(rv.error) console.warn('diário:', rv.error); }catch(_){} }
+  if(it.diarioAta){ try{ const rv=await sb.rpc('diario_ata_vincular_apt',{ p_ata:it.diarioAta.ata, p_item:it.diarioAta.item, p_apt:row.id }); if(rv.error) console.warn('diário:', rv.error); }catch(_){} }
+  await f3dEstCompartilhar(row);   // E3b
+  if(it.mk) await mkPosSalvar({ id:row.id, titulo:row.titulo, analise_origem_id:row.analise_origem_id, empreendimento_id:row.empreendimento_id, _mkOrigem:it.mk, _daFila:true });
+  if(it.ata) await reuPosSalvar({ id:row.id, _ataItem:it.ata, _daFila:true });
+}
+async function aufSubir(){
+  if(AUF.subindo || !USER || !navigator.onLine || !window.indexedDB){ aufEstado(); return; }
+  const corpo=async()=>{
+    AUF.subindo=true; const feitos=[], renom=[], retidos=[]; let recarregar=false, resta=false;
+    try{
+      let its=await aufTodos();
+      if(!AUF.liberados) its=its.filter(x=>AUF.sessao.has(x.k));   // o que sobrou de antes espera a janela
+      its=its.filter(x=>(x.tent||0)<3);                             // erro do servidor 3×: espera a janela
+      for(let i=0;i<its.length;i++){ const it=its[i];
+        AUF.env={ i:i+1, n:its.length }; aufEstado();
+        const idFila=it.row?it.row.id:'';
+        try{
+          if(it.tipo==='apt') await _aufSubirApt(it);
+          if(it.row) AUF.mapa.set(it.k, it.row);
+          if(await aufConcluir(it, idFila)) resta=true;
+          feitos.push(it.row?it.row.id:'?'); if(it._renomeado) renom.push(it._renomeado);
+          if(EMP && it.emp===EMP.id) recarregar=true;
+        }catch(e){
+          if(aufEhRede(e)) break;                                   // caiu de novo: espera o próximo gatilho
+          it.tent=e&&e.retido ? 3 : (it.tent||0)+1; it.retido=(e&&e.retido)||''; it.erro=String((e&&e.message)||e).slice(0,300);
+          if(it.tent>=3) retidos.push(idFila);
+          try{ await aufAndar(it); }catch(_){}
+          console.warn('fila: '+(it.row&&it.row.id)+' não subiu:', it.erro);
+        }
+      }
+    }catch(e){ console.warn('fila:', e); }
+    finally{
+      AUF.subindo=false; AUF.env=null;
+      try{ aufContar(await aufTodos()); }catch(_){}
+      if(recarregar){ try{ await carregarApts(); peerCall('__peerRecarregar'); }catch(_){} }
+      aufEstado();
+      if(feitos.length) rvAviso((feitos.length===1 ? feitos[0]+', guardado neste computador, foi enviado.' : feitos.length+' apontamentos guardados neste computador foram enviados.')
+        +(renom.length ? ' Código ajustado: '+renom.join(', ')+'.' : ''));
+      if(retidos.length){ const bt=$('aufAviso');
+        if(bt && bt.offsetParent) rvAviso(retidos.join(', ')+(retidos.length===1?' não subiu e continua guardado':' não subiram e continuam guardados')+' neste computador. Clique em “revisar envio”, na barra de baixo.');
+        else if(!APT_EDIT) aufTodos().then(aufJanela); }   // celular: não há barra de abas
+      if(resta) setTimeout(aufSubir, 300);
+    }
+  };
+  // Duas abas do App no mesmo computador: só uma envia de cada vez.
+  if(navigator.locks && navigator.locks.request) return navigator.locks.request('auria_fila_v1', { ifAvailable:true }, lk=>lk ? corpo() : null);
+  return corpo();
+}
+// Aviso único na barra de abas: amarelo quando está sem internet (não vermelho: nada foi perdido).
+function aufEstado(){
+  const bar=$('rvAnBar'); if(!bar) return;
+  let el=$('aufAviso');
+  if(!el){ el=document.createElement('button'); el.id='aufAviso'; el.type='button'; el.onclick=()=>aufTodos().then(l=>{ if(l.length) aufJanela(l); }); bar.appendChild(el); }
+  const off=!navigator.onLine, n=AUF.n;
+  let t='', c='';
+  if(AUF.env){ t='enviando '+AUF.env.i+' de '+AUF.env.n+'…'; c='env'; }
+  else if(off){ t='sem conexão'+(n?' · '+n+' aqui':''); c='off'; }
+  else if(AUF.retidos){ t='revisar envio · '+AUF.retidos; c='off'; }
+  else if(n){ t=n+' aguardando envio'; c='off'; }
+  el.textContent=t; el.className=c; el.style.display=t?'':'none';
+  el.title=off ? ((APP_PJ||APP_RO) ? 'Sem internet. Para salvar, espere a conexão voltar.' : 'Sem internet. O apontamento que você salvar fica guardado neste computador e sobe sozinho quando a conexão voltar.')
+               : 'Guardado neste computador, ainda não chegou ao servidor. Clique para ver.';
+}
+function aufJanela(its){
+  if($('aufJan')||!its.length) return;
+  const quando=t=>{ const d=new Date(t), dd=Math.round((new Date(new Date().toDateString())-new Date(d.toDateString()))/864e5);
+    return (dd===0?'hoje':dd===1?'ontem':d.toLocaleDateString('pt-BR'))+' '+d.toLocaleTimeString('pt-BR',{ hour:'2-digit', minute:'2-digit' }); };
+  const ov=document.createElement('div'); ov.className='rvAsk'; ov.id='aufJan';
+  ov.innerHTML=`<div class="bx aufBx"><b>Trabalho que não chegou ao servidor</b>
+    <div class="mkVxTx">${(AUF.sessao.size||AUF.liberados)?'Ainda não chegou ao servidor.':'O App fechou antes de enviar.'} Está tudo guardado neste computador.</div>
+    <div class="aufLs">${its.map(it=>`<div class="aufIt"><div><b class="auCod">${esc(it.row?it.row.id:'')}</b> · ${esc((it.row&&it.row.titulo)||'')}</div>
+      <small>apontamento ${it.novo?'completo':'editado'}, não enviado · ${esc(it.empNome||'')} · ${quando(it.editado||it.criado)}${it.erro?` · <span class="er">${it.retido?'':'o servidor recusou: '}${esc(it.erro)}</span>`:''}</small></div>`).join('')}</div>
+    <div class="aufAc"><button class="rvCwB" data-r="d">Descartar</button><span style="flex:1"></span><button class="rvCwB" data-r="l">Depois</button><button class="rvCwB on" data-r="e">Enviar agora</button></div></div>`;
+  ov.querySelector('[data-r="l"]').onclick=()=>ov.remove();
+  ov.querySelector('[data-r="e"]').onclick=async()=>{ ov.remove(); AUF.liberados=true;
+    for(const it of its){ if(it.tent){ if(it.retido==='conflito') it.forcar=true; if(it.retido==='excluido') it.novo=true;   // a janela avisou: vale a versão da pessoa
+      it.tent=0; it.erro=''; it.retido=''; try{ await aufAndar(it); }catch(_){} } }
+    if(!navigator.onLine) rvAviso('Sem internet agora: o envio começa sozinho assim que a conexão voltar.');
+    aufSubir(); };
+  ov.querySelector('[data-r="d"]').onclick=async()=>{
+    if(!confirm('Descartar '+(its.length===1?'este item':'estes '+its.length+' itens')+'? '+(its.length===1?'Ele é apagado':'Eles são apagados')+' deste computador e não chega'+(its.length===1?'':'m')+' ao servidor. Isso não pode ser desfeito.')) return;
+    ov.remove(); for(const it of its){ try{ await aufTirar(it.k); }catch(_){} }
+    await aufRecontar(); if(EMP) carregarApts(); };
+  document.body.appendChild(ov);
+}
+async function aufIniciar(){
+  if(!window.indexedDB) return;
+  window.addEventListener('online', ()=>{ aufEstado(); aufSubir(); });
+  window.addEventListener('offline', aufEstado);
+  setInterval(()=>{ if(AUF.n>0) aufSubir(); }, 15000);
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && AUF.n>0) aufSubir(); });
+  let its=[]; try{ its=await aufTodos(); }catch(e){ console.warn('fila:', e); return; }
+  aufContar(its); aufEstado();
+  if(its.length && !EMBED) aufJanela(its);   // a 2ª janela (embed) não pergunta: a principal já perguntou
+}
 async function salvarApt(){
   if(APP_PJ) return pjSalvarApt();
   if(APP_RO){ roAviso(); return; }
@@ -13039,35 +13349,11 @@ async function salvarApt(){
   try{ f3dDica(''); }catch(_){}   // "clique no modelo… e depois Salvar" não vale mais
   try{
     for(const p of (a.pontos_json||[])) await f3dEstGuid(p);   // E3b
+    if(a._fila){ await aptParaFila(a, navigator.onLine); aufSubir(); return; }   // E1a: item da fila editado de novo
+    if(!navigator.onLine) throw AUF_SEM_REDE;   // E1a: sem internet → fila deste computador
     const imgs=await subirImgsPendentes(a.id);
     const anexos=await subirAnexosPendentes(a.id);
-    const px=calcPrazos(a.participantes);
-    const row={
-      id:a.id, user_id:USER.id, empreendimento:EMP.nome, empreendimento_id:EMP.id, analista:USER.nome,
-      id_num:a.id_num||0, titulo:a.titulo, descricao:a.descricao, tipo:a.tipo,
-      disciplina:a.disciplina,
-      // Frente do problema. O objeto acima é uma lista EXPLÍCITA de colunas —
-      // sem estas duas linhas, dimensao/grupo_id seriam descartados em
-      // silêncio e todo apontamento BIM nasceria marcado como 2D.
-      dimensao: a.dimensao || '2d',
-      grupo_id: a.grupo_id || a.id,
-      // Na frente BIM não há prancha: usar a que estiver aberta carimbaria uma
-      // prancha alheia no apontamento.
-      prancha_nome: (a.dimensao==='bim')
-        ? (a._modeloNome||'')
-        : (a._semLocal ? '' : ((PRANCHA&&(PRANCHA.codigo||PRANCHA.arquivo_nome))||'')),
-      obs_coord:(a.log_json||[]).filter(e=>e.tipo!=='sistema'),
-      status:a.status, prioridade:a.prioridade, visibilidade:a.visibilidade||'Projeto', cobranca_pausada:!!a.cobranca_pausada,
-      etapa:a.etapa||'', local_txt:a.local_txt||'', data_criacao:a.data_criacao||hojeBr(),
-      prazo_min:px.prazo_min, conclusao:px.conclusao, atrasado:px.atrasado, dias_atraso:px.dias_atraso,
-      participantes:a.participantes, log_json:a.log_json||[], imagens_json:imgs, anexos_json:anexos,
-      pontos_json:a.pontos_json||[], drawings_json:_drwGravar(a),
-      prancha_id:a.prancha_id||null,
-      analise_origem_id: a.analise_origem_id || undefined,   // item 110 F2: análise onde nasceu
-      // Se a prancha veio do CDE, marca em qual revisão o apontamento nasceu.
-      // Só grava em CRIAÇÃO — edições posteriores não sobrescrevem a origem.
-      cde_revisao_id: (a._novo && a.cde_revisao_id) ? a.cde_revisao_id : undefined
-    };
+    const row=_aptRow(a, imgs, anexos);
     // Chave de conflito por (empreendimento_id, id) — não (nome, id). Nome
     // colide entre empresas; a linha do banco tem coluna id (uuid) + a
     // UNIQUE (empreendimento_id, id) criada em
@@ -13105,7 +13391,12 @@ async function salvarApt(){
     fecharApt();
     await carregarApts(); peerCall('__peerRecarregar');
     if(_vAb.length) rvAviso(a.id+' resolvido. Vinculado(s) ainda em aberto: '+_vAb.map(x=>x.id).join(', ')+' (avisados no histórico).');
-  }catch(e){ alert('Erro ao salvar: '+(e.message||e)); }
+  }catch(e){
+    if(aufEhRede(e) && window.indexedDB){   // E1a: sem internet ou caiu no meio → guarda neste computador
+      try{ await aptParaFila(a); return; }catch(e2){ alert('Sem conexão, e não foi possível guardar neste computador: '+(e2.message||e2)); return; }
+    }
+    alert('Erro ao salvar: '+(e.message||e));
+  }
   finally{ btn.disabled=false; btn.textContent='Salvar'; }
 }
 
@@ -13137,8 +13428,12 @@ async function excluirApt(){
   try{
     // Delete por empreendimento_id — mesmo motivo do upsert e do carregar:
     // nome não distingue duas empresas com empreendimentos homônimos.
-    const { error }=await sb.from('apontamentos').delete().eq('id',APT_EDIT.id).eq('empreendimento_id',EMP.id);
-    if(error) throw error;
+    const q=await _aufItemApt(APT_EDIT);   // E1a: ainda na fila deste computador
+    if(!(q && q.novo)){   // novo na fila nunca chegou ao servidor: não há o que apagar lá
+      const { error }=await sb.from('apontamentos').delete().eq('id',APT_EDIT.id).eq('empreendimento_id',EMP.id);
+      if(error) throw error;
+    }
+    if(q){ await aufTirar(q.k); await aufRecontar(); }
     fecharApt();
     await carregarApts(); peerCall('__peerRecarregar');
   }catch(e){ alert('Erro ao excluir: '+(e.message||e)); }
@@ -13371,7 +13666,7 @@ function aptCard4(a,o){
     const ls=aptLocais(a);
     loc=_icH('pin',11)+(ls.length ? (ls[0].cod?`<b class="pc4">${esc(ls[0].cod)}</b>`:'')+`<span class="lc4" title="${_escA(ls.map(x=>(x.cod?x.cod+' ':'')+x.nome).join(', '))}">${esc(ls[0].nome)}${ls.length>1?' +'+(ls.length-1):''}</span>` : '<span class="lc4 vz">sem local</span>');
   }
-  const stx=(st==='Em análise')?'<span class="st4">em análise</span>':'';
+  const stx=(a._fila?'<span class="st4 fl4" title="Guardado neste computador. Sobe sozinho quando a internet voltar.">aguardando envio</span>':'')+((st==='Em análise')?'<span class="st4">em análise</span>':'');
   const g=a.grupo_id||a.id, irmas=APTS.filter(x=>x!==a && (x.grupo_id||x.id)===g);
   const pai=irmas.find(x=>_aptDim(x)==='2d'), nBim=irmas.filter(x=>_aptDim(x)==='bim').length;
   const elo=!irmas.length?'':(dim==='bim'
@@ -17390,7 +17685,7 @@ async function mkPosSalvar(ed){
   try{
     if(reais.length){ const { error }=await sb.from('analise_marcacao_auria').delete().in('id',reais); if(error) throw error; }
     const m0=o.marcs[0]||{};
-    const { error:e2 }=await sb.from('analise_marcacao_auria').insert({ analise_id:o.an, empreendimento_id:EMP.id, prancha_id:m0.prancha_id||null, cde_documento_id:m0.cde_documento_id||null,
+    const { error:e2 }=await sb.from('analise_marcacao_auria').insert({ analise_id:o.an, empreendimento_id:ed.empreendimento_id||EMP.id, prancha_id:m0.prancha_id||null, cde_documento_id:m0.cde_documento_id||null,
       cde_revisao_id:m0.cde_revisao_id||null, pg:m0.pg||1, tipo:'rastro', dados:{ apt:ed.id, titulo:ed.titulo||'', anexo:!ed.analise_origem_id||ed.analise_origem_id!==o.an, marcs:o.marcs }, autor:USER.id, autor_nome:USER.nome||'' });
     if(e2) throw e2;
     if(o.liberar && o.liberar.length){
@@ -17403,7 +17698,7 @@ async function mkPosSalvar(ed){
     }
   }catch(e){ rvAlerta('O apontamento foi salvo, mas não consegui atualizar a análise: '+_anErroMsg(e)); }
   MK_AN=undefined; await mkCarregar();
-  if(MK_FILA.length) setTimeout(mkFilaProx, 300);
+  if(MK_FILA.length && !ed._daFila) setTimeout(mkFilaProx, 300);
 }
 // Desfazer: só se o apontamento não chegou a ninguém (sem e-mail de participante, sem leitura
 // de outra pessoa, sem conversa). Depois disso é registro formal: Reprovar ou Cancelar.
@@ -18131,7 +18426,7 @@ async function reuPosSalvar(ed){ const o=ed._ataItem; if(!o) return;
   try{ const { error }=await sb.from('reuniao_item_auria').update({ apontamento_id:ed.id, atualizado_em:new Date().toISOString() }).eq('id',o.item); if(error) throw error;
     const it=REU_ITENS.find(i=>i.id===o.item); if(it) it.apontamento_id=ed.id; reuRender(true); }
   catch(e){ rvAlerta('O apontamento foi salvo, mas não consegui ligar ao item da ata: '+_anErroMsg(e)); }
-  if(REU_FILA.length) setTimeout(reuFilaProx,300);
+  if(REU_FILA.length && !ed._daFila) setTimeout(reuFilaProx,300);
 }
 
 // ── Encerrar e emitir ───────────────────────────────────────────────────────
