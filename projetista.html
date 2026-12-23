@@ -396,6 +396,26 @@
   .pjd-s.cr{color:#B42318;border-color:#F3C7C2;background:#FEF3F2}
   .pjd-s.nv{color:var(--cde-navy);border-color:#C7D5E6;background:#EEF2F7}
   .pjd-r.bx{opacity:.6}
+  /* F4: validação de revisão editada pela coordenação */
+  .vld-k{font-size:10px;font-weight:800;letter-spacing:.1em;color:#B45309;white-space:nowrap}
+  .vld-k.ok{color:var(--cde-ok)} .vld-k.er{color:var(--cde-err)} .vld-k.mut{color:var(--cde-mut)}
+  .vld-hd{display:flex;align-items:center;gap:10px;margin-bottom:8px} .vld-hd b{font-size:14px;color:var(--cde-txt)}
+  .vld-chip{margin-left:auto;border:1px solid #F0B25B;background:#FBEEDC;color:#7C3E06;border-radius:999px;padding:2px 10px;font-size:11px;font-weight:700;white-space:nowrap}
+  .vld-chip.ok{border-color:#A7D7B8;background:#EAF6EE;color:#14532D} .vld-chip.er{border-color:#F3C7C2;background:#FEF3F2;color:#8A1C1C} .vld-chip.mut{border-color:var(--cde-line);background:var(--cde-panel2);color:var(--cde-txt2)}
+  .vld-row{display:grid;grid-template-columns:100px 1fr;gap:8px;padding:4px 0;font-size:13px;color:var(--cde-txt)} .vld-row>span{color:var(--cde-mut)} .vld-row small{color:var(--cde-mut);font-weight:400;margin-left:6px}
+  .vld-mono{font-family:var(--cde-mono);color:var(--cde-navy)}
+  .vld-sec{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;font-weight:800;color:var(--cde-mut);margin:14px 0 6px}
+  .vld-op{display:grid;grid-template-columns:20px 1fr;gap:8px;padding:6px 9px;border:1px solid var(--cde-line);border-radius:7px;margin-bottom:5px;background:var(--cde-panel2);font-size:12.5px;color:var(--cde-txt)}
+  .vld-op>span{font-family:var(--cde-mono);color:var(--cde-mut)} .vld-op i{font-style:normal;color:var(--cde-mut)}
+  .vld-bts{display:flex;gap:7px;flex-wrap:wrap}
+  .vld-ck{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:4px 0 8px;color:var(--cde-txt);cursor:pointer} .vld-ck input{accent-color:var(--cde-accent);margin-top:3px}
+  .vld-ta{width:100%;min-height:64px;border:1px solid var(--cde-line);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;margin-bottom:8px;resize:vertical;box-sizing:border-box}
+  .vld-ta:focus{outline:none;border-color:var(--cde-accent)}
+  .vld-nota{font-size:11.5px;color:var(--cde-mut);margin-top:8px;line-height:1.5}
+  .vld-res{border:1px solid var(--cde-line);background:var(--cde-panel2);border-radius:8px;padding:9px 11px;font-size:13px;line-height:1.5;color:var(--cde-txt)}
+  .vld-auto{font-size:12.5px;color:var(--cde-txt2);line-height:1.5}
+  .pj-btn.rec{color:var(--cde-err);border-color:#F3C7C2}
+  .pj-btn:disabled{opacity:.55;cursor:not-allowed}
   .pj-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px}
   .pj-card{background:var(--cde-panel);border:1px solid var(--cde-line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;cursor:pointer}
   .pj-card:hover{border-color:var(--cde-accent)}
@@ -620,6 +640,7 @@
     <!-- ══ Cards de empreendimentos (sempre visíveis) ══ -->
     <div id="view-home">
       <div id="home-geral"></div>
+      <div id="home-valid" style="display:none"></div>
       <div id="home-diario" style="display:none"></div>
       <div class="pj-sech"><h2 class="pj-sec">Meus empreendimentos</h2><span class="pj-hint" id="pj-hint"></span></div>
       <div id="home-cards" class="pj-cards"><div class="loading">Carregando...</div></div>
@@ -805,6 +826,14 @@
 
 <!-- LIGHTBOX -->
 <div class="lb" id="lb" onclick="this.classList.remove('on')"><img id="lb-img"></div>
+
+<!-- F4: VALIDAR REVISÃO EDITADA (não fecha pelo fundo) -->
+<div class="modal-overlay" id="vld-ov">
+  <div class="modal" style="width:720px">
+    <div class="modal-header"><h3 id="vld-tit">Validar revisão editada</h3><button class="modal-close" onclick="vldFechar()">×</button></div>
+    <div class="modal-body" id="vld-body"></div>
+  </div>
+</div>
 
 <!-- MODAL DETALHE -->
 <div class="modal-overlay" id="modal">
@@ -2891,6 +2920,137 @@ async function pjCarregarDiario(){
 function pjAbrirDiario(emp,item){ window.open('diario.html?emp='+encodeURIComponent(emp)+'&item='+encodeURIComponent(item),'auria_diario'); }
 document.addEventListener('visibilitychange',function(){ if(!document.hidden && USER) pjCarregarDiario(); });
 
+// ── F4: validação de revisão editada pela coordenação no Auria ─────────────
+// A coordenação editou o modelo do projetista no editor IFC e gerou uma revisão
+// derivada (ex.: R05-E1). Ela só sai do S0 com o aceite do projetista (ou com
+// "Publicar mesmo assim" do coordenador). Aqui: lista + tela de conferir/responder.
+var VLD=[];
+function vldH(t){ return String(t==null?'':t).replace(/[&<>"]/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+function vldData(d){ return d ? String(d).slice(0,10).split('-').reverse().join('/') : ''; }
+function vldVencido(x){ if(!x.prazo || x.estado!=='pendente') return false; var h=new Date(); h.setHours(0,0,0,0); return new Date(x.prazo+'T00:00:00')<h; }
+function vldTag(x){
+  if(x.estado==='aceita') return '<span class="vld-k ok">✓ ACEITA</span>';
+  if(x.estado==='recusada') return '<span class="vld-k er">✕ RECUSADA</span>';
+  if(x.estado==='dispensada') return '<span class="vld-k mut">⚠ PUBLICADA SEM VALIDAÇÃO</span>';
+  return '<span class="vld-k">VALIDAR</span>';
+}
+async function pjCarregarValid(){
+  var el=document.getElementById('home-valid'); if(!el) return;
+  var l=[]; try{ var r=await sb.rpc('ifc_validacoes_minhas'); if(r.error) throw r.error; l=r.data||[]; }catch(e){ console.warn('validações:', e.message||e); }
+  VLD=l;
+  if(!l.length){ el.style.display='none'; el.innerHTML=''; return; }
+  var pend=l.filter(function(x){ return x.estado==='pendente'; }).length;
+  el.innerHTML='<div class="pj-sech"><h2 class="pj-sec">Validar revisão editada</h2><span class="pj-hint">'
+    +(pend ? pend+' aguardando você · a coordenação editou o seu modelo no Auria e só publica depois do seu aceite' : 'respondidas nos últimos 30 dias')+'</span></div>'
+    +'<div class="pjd-l">'+l.map(function(x,i){
+      var venc=vldVencido(x);
+      return '<div class="pjd-r'+(x.estado!=='pendente'?' bx':'')+'" onclick="vldAbrir('+i+')" title="Conferir e responder">'
+        +vldTag(x)+'<span class="c">'+vldH(x.codigo)+' · '+vldH(x.revisao)+'</span>'
+        +'<span class="t">'+vldH(x.motivo||x.titulo||'')+'</span>'
+        +(x.estado==='pendente' && x.prazo ? (venc?'<span class="pjd-s cr">prazo vencido</span>':'<span class="e">prazo '+vldData(x.prazo)+'</span>') : '')
+        +'<span class="e">'+vldH(x.emp_codigo||x.emp_nome||'')+'</span></div>';
+    }).join('')+'</div>';
+  el.style.display='';
+}
+function vldFechar(){ document.getElementById('vld-ov').classList.remove('open'); }
+function vldAbrir(i){
+  var x=VLD[i]; if(!x) return;
+  var muds=Array.isArray(x.mudancas)?x.mudancas:[], C=x.conferencia||null;
+  var chip = x.estado==='aceita' ? '<span class="vld-chip ok">aceita</span>' : x.estado==='recusada' ? '<span class="vld-chip er">recusada</span>'
+           : x.estado==='dispensada' ? '<span class="vld-chip mut">publicada sem validação</span>' : (vldVencido(x)?'<span class="vld-chip er">prazo vencido</span>':'<span class="vld-chip">aguardando você</span>');
+  var h='<div class="vld-hd"><b>Revisão editada pela coordenação</b>'+chip+'</div>'
+    +'<div class="vld-row"><span>Empreendimento</span><b>'+vldH(x.emp_nome||'')+'</b></div>'
+    +'<div class="vld-row"><span>Documento</span><div><b class="vld-mono">'+vldH(x.codigo)+'</b>'+(x.titulo&&x.titulo!==x.codigo?'<small>'+vldH(x.titulo)+'</small>':'')+'</div></div>'
+    +'<div class="vld-row"><span>Revisão</span><div><b class="vld-mono">'+vldH(x.revisao)+'</b>'+(x.origem?'<small>gerada a partir da sua '+vldH(x.origem)+' (intacta no CDE)</small>':'')+'</div></div>'
+    +'<div class="vld-row"><span>Motivo</span><b>'+vldH(x.motivo||'')+'</b></div>'
+    +'<div class="vld-row"><span>Pedida</span><div>'+vldData(x.pedida_em)+(x.gerado_por?' · por '+vldH(x.gerado_por):'')+(x.prazo?' · prazo <b>'+vldData(x.prazo)+'</b> (5 dias úteis)':'')+'</div></div>';
+  h+='<div class="vld-sec">O que mudou ('+muds.length+')</div>'
+    +(muds.length ? muds.map(function(m,k){ return '<div class="vld-op"><span>'+(k+1)+'</span><div>'+vldH(m.resumo||m.op||'')+(m.usada===false?' <i>(substituída por uma mudança seguinte)</i>':'')+'</div></div>'; }).join('')
+      : '<div class="vld-auto">Sem a lista de mudanças. Use o relatório e o comparador abaixo.</div>');
+  if(C){
+    var partes=[];
+    if(C.pecas) partes.push(C.pecas+' peça(s) relida(s) com o valor esperado');
+    if(C.geometria) partes.push(C.geometria.pecas+' peça(s) na posição esperada (±1 mm)'+(C.geometria.refs_quebradas?' · '+C.geometria.refs_quebradas+' referência(s) quebrada(s)':''));
+    if(C.guid_nao_achado) partes.push(C.guid_nao_achado+' GlobalId não achado');
+    h+='<div class="vld-auto" style="margin-top:6px">'+(C.ok?'✓':'⚠')+' Conferência automática do Auria no IFC novo'+(partes.length?': '+vldH(partes.join(' · ')):'')+'.</div>';
+  }
+  h+='<div class="vld-sec">Conferir</div><div class="vld-bts">'
+    +(x.arquivo_id?'<button class="pj-btn" onclick="vldComparar('+i+')">⇄ Comparar no 3D ('+vldH(x.origem||'anterior')+' × '+vldH(x.revisao)+')</button>':'')
+    +(x.arquivo_id?'<button class="pj-btn" onclick="vldBaixar('+i+')">⬇ Baixar o IFC da '+vldH(x.revisao)+'</button>':'')
+    +'<button class="pj-btn" onclick="vldCsv('+i+')">Relatório (.csv de GlobalIds)</button>'
+    +'<button class="pj-btn" onclick="vldFechar();showMensagens()">💬 Conversar com a coordenação</button></div>';
+  var aberta = x.estado==='pendente' && ['S0','S1','S2','S3'].indexOf(x.status)>=0;
+  if(aberta){
+    h+='<div class="vld-sec">Sua resposta</div>'
+      +'<label class="vld-ck"><input type="checkbox" id="vld-ck" onchange="vldBotoes()"> <span>Conferi as mudanças e <b>assumo a responsabilidade técnica</b> pela '+vldH(x.revisao)+'.</span></label>'
+      +'<textarea class="vld-ta" id="vld-tx" oninput="vldBotoes()" placeholder="Comentário (opcional ao aceitar, obrigatório ao recusar)"></textarea>'
+      +'<div class="vld-bts" style="justify-content:flex-end"><button class="pj-btn rec" id="vld-rec" onclick="vldResponder('+i+',false)">Recusar…</button>'
+      +'<button class="pj-btn navy" id="vld-ace" onclick="vldResponder('+i+',true)" disabled>Aceitar a '+vldH(x.revisao)+'</button></div>'
+      +'<div class="vld-nota">Aceitar só destrava a publicação: quem libera para a obra continua sendo a coordenação, pelo fluxo normal do CDE. '
+      +'Recusar devolve a '+vldH(x.revisao)+' para a coordenação com o seu motivo; ela corrige no editor e gera uma nova revisão, que volta para você.</div>';
+  } else if(x.estado==='pendente'){
+    h+='<div class="vld-sec">Situação</div><div class="vld-res">A revisão não está mais aguardando ('+vldH(x.status||'')+').</div>';
+  } else {
+    var quem = x.estado==='dispensada' ? (x.dispensado_nome||'a coordenação') : (x.respondido_nome||'');
+    var txt = x.estado==='dispensada' ? x.justificativa : x.comentario;
+    var tit = x.estado==='aceita' ? 'Aceita por '+vldH(quem)+' em '+vldData(x.respondido_em)+', com responsabilidade técnica.'
+            : x.estado==='recusada' ? 'Recusada por '+vldH(quem)+' em '+vldData(x.respondido_em)+'. A coordenação recebeu o motivo.'
+            : 'A coordenação ('+vldH(quem)+') decidiu publicar sem a sua validação em '+vldData(x.dispensado_em)+'.';
+    h+='<div class="vld-sec">Situação</div><div class="vld-res"><b>'+tit+'</b>'
+      +(txt?'<br><span style="color:var(--cde-mut)">'+(x.estado==='dispensada'?'Justificativa':x.estado==='recusada'?'Motivo':'Comentário')+':</span> '+vldH(txt).replace(/\n/g,'<br>'):'')+'</div>';
+  }
+  document.getElementById('vld-tit').textContent='Validar '+(x.codigo||'')+' · '+(x.revisao||'');
+  document.getElementById('vld-body').innerHTML=h;
+  document.getElementById('vld-ov').classList.add('open');
+}
+function vldBotoes(){
+  var ck=document.getElementById('vld-ck'), a=document.getElementById('vld-ace'); if(!ck||!a) return;
+  a.disabled=!ck.checked;
+}
+async function vldResponder(i, aceita){
+  var x=VLD[i]; if(!x) return;
+  var tx=document.getElementById('vld-tx'), ck=document.getElementById('vld-ck');
+  var t=(tx&&tx.value||'').trim();
+  if(aceita && !(ck&&ck.checked)){ alert('Marque que conferiu as mudanças e assume a responsabilidade técnica.'); return; }
+  if(!aceita && t.length<5){ if(tx){ tx.placeholder='Escreva aqui o motivo da recusa (obrigatório): o que está errado e o que a coordenação precisa corrigir.'; tx.focus(); } alert('Escreva o motivo da recusa no campo de comentário.'); return; }
+  if(!aceita && !confirm('Recusar a '+x.revisao+'?\n\nEla volta para a coordenação como DEVOLVIDA, com o seu motivo.')) return;
+  var bA=document.getElementById('vld-ace'), bR=document.getElementById('vld-rec'); if(bA) bA.disabled=true; if(bR) bR.disabled=true;
+  try{
+    var r=await sb.rpc('ifc_validacao_responder',{ p_revisao:x.revisao_id, p_aceita:!!aceita, p_comentario:t||null, p_resp_tecnica:!!aceita });
+    if(r.error) throw r.error;
+    await pjCarregarValid();
+    var k=VLD.findIndex(function(y){ return y.revisao_id===x.revisao_id; });
+    if(k>=0) vldAbrir(k); else vldFechar();
+  }catch(e){
+    alert('Não foi possível registrar a resposta: '+((e&&e.message)||e));
+    if(bR) bR.disabled=false; vldBotoes();
+  }
+}
+function vldComparar(i){
+  var x=VLD[i]; if(!x||!x.arquivo_id) return;
+  window.open('editor_ifc.html?arq='+encodeURIComponent(x.arquivo_id)+'&modo=comparar'+(x.arquivo_origem_id?'&ant='+encodeURIComponent(x.arquivo_origem_id):''),'_blank');
+}
+async function vldBaixar(i){
+  var x=VLD[i]; if(!x||!x.arquivo_id) return;
+  try{
+    var r=await sb.from('cde_arquivo_auria').select('nome,storage_path,storage_provider').eq('id',x.arquivo_id).maybeSingle();
+    if(r.error) throw r.error; if(!r.data) throw new Error('arquivo não encontrado');
+    var url=await cdeSignedUrl(r.data.storage_path, r.data.storage_provider, {download:r.data.nome});
+    window.open(url,'_blank');
+  }catch(e){ alert('Não foi possível gerar o link: '+((e&&e.message)||e)); }
+}
+async function vldCsv(i){
+  var x=VLD[i]; if(!x) return;
+  try{
+    var r=await sb.rpc('ifc_validacao_guids',{ p_revisao:x.revisao_id }); if(r.error) throw r.error;
+    var lin=['mudanca;globalid']; (r.data||[]).forEach(function(l){ lin.push(l.ordem+';'+l.globalid); });
+    var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([lin.join('\r\n')],{type:'text/csv'}));
+    a.download=(x.codigo||'modelo')+'-'+(x.revisao||'')+'-globalids.csv'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); },4000);
+  }catch(e){ alert('Não foi possível gerar o relatório: '+((e&&e.message)||e)); }
+}
+document.addEventListener('visibilitychange',function(){ if(!document.hidden && USER && !document.getElementById('vld-ov').classList.contains('open')) pjCarregarValid(); });
+
 async function pjCarregarForn(){
   try{ const r=await sb.rpc('forn_meu'); const f=(r.data&&r.data[0])||null; if(f){ PJ_FORN=f; pjRenderHeader(); pjModoAdmFin(); } }
   catch(e){ console.warn('forn_meu', e.message||e); }
@@ -3112,6 +3272,7 @@ function auriaPingAcesso(){
   cdeBootCheck();   // revela o botão 📁 se o projetista tiver disciplina atribuída em algum CDE
   pjCarregarForn(); // nome + logo da empresa do projetista (independe de ter disciplina atribuída)
   pjCarregarDiario(); // registros do Diário em que foi marcado
+  pjCarregarValid();  // F4: revisões editadas pela coordenação que pedem o meu aceite
 })();
 </script>
 <script src="auria_valida.js?v=2026-12-17"></script>

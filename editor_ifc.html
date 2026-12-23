@@ -216,6 +216,10 @@
   .ger .ok{color:var(--ok)} .ger .er{color:var(--err)} .ger .an{color:var(--lar)}
   .congel{border:1px solid var(--line);background:var(--bg2);border-radius:8px;padding:8px 9px;margin-top:6px;color:#cbd5e1;font-size:11.5px;line-height:1.5}
   .congel b{color:var(--txt)}
+  .faixaRec{background:rgba(248,113,113,.08);border-bottom:1px solid rgba(248,113,113,.35);color:#f3c7c7;font-size:12px;padding:8px 14px;display:flex;gap:10px;align-items:center;line-height:1.45}
+  .faixaRec b{color:var(--err)} .faixaRec .bt{margin-left:auto;white-space:nowrap}
+  .recusa{border:1px solid rgba(248,113,113,.45);background:rgba(248,113,113,.08);border-radius:8px;padding:8px 9px;margin-top:8px;color:#f3c7c7;font-size:11.5px;line-height:1.5}
+  .recusa b{color:var(--err)}
   .congel a{color:var(--lar);cursor:pointer;text-decoration:none} .congel a:hover{text-decoration:underline}
   #dlg{position:absolute;inset:0;z-index:9;background:rgba(5,10,20,.55);display:none;align-items:flex-start;justify-content:center;padding-top:56px}
   #dlg.on{display:flex}
@@ -263,6 +267,7 @@
       <button id="btGerar" onclick="gerarAbrir()" title="Gerar IFC do estudo" disabled>⬇ Gerar IFC…</button>
     </span>
   </div>
+  <div id="faixaRec" class="faixaRec" style="display:none"></div>
   <div id="stage">
     <div id="cena"></div>
     <div class="painel" id="pnMarco"></div>
@@ -384,7 +389,11 @@ async function opsCarregar(){
       : sb.from('cde_ifc_geracao_auria').select('id,tipo,estudo_id,revisao_nome,motivo,para_quem,status,etapa,erro,relatorio,n_ops,ate_ordem,criado_nome,criado_em,revisao_id,arquivo_novo_id,atualizado_em').eq('arquivo_id',ED.arq.id).order('criado_em',{ ascending:false }) ]);
   if(r0.error || r2.error) throw new Error((r0.error||r2.error).message);
   ED.estudos=r0.data||[]; ED.gerTodas=r2.data||[];
-  const q=new URLSearchParams(location.search).get('estudo');
+  ED.val={};   // F4: validação do projetista por revisão gerada
+  { const ids=ED.gerTodas.filter(g=>g.tipo!=='estudo'&&g.revisao_id).map(g=>g.revisao_id);
+    if(ids.length && !ED.leitura){ const rv=await sb.from('cde_ifc_validacao_auria').select(VAL_COLS).in('revisao_id',ids);
+      if(rv.error) console.warn('validações:', rv.error.message); (rv.data||[]).forEach(v=>{ ED.val[v.revisao_id]=v; }); } }
+  const q=ED.validar ? '0' : new URLSearchParams(location.search).get('estudo');
   let lembrado=''; try{ lembrado=localStorage.getItem(ESTK())||''; }catch(_){}
   const id = q!=null ? q : (ED.est ? ED.est.id : lembrado);
   let e=ED.estudos.find(x=>x.id===id)||null;
@@ -479,7 +488,27 @@ function opCorretor(S, mud){
   }
   return { op:'dados', guids:els.map(e=>e.guid), attrs, props };
 }
+// ── F4: validação do projetista ──────────────────────────────────────────
+// A revisão gerada nasce S0 e pede o aceite do projetista da disciplina (banco:
+// cde_ifc_validacao_auria). Recusa = geração vira 'erro' com "Recusada pelo projetista…",
+// o que destrava as mudanças; a revisão fica DEVOLVIDA no CDE.
+const VAL_COLS='revisao_id,estado,prazo,comentario,respondido_nome,respondido_em,justificativa,dispensado_nome,dispensado_em,pj:projetistas_auria(nome)';
+const dBR=(d)=>d?String(d).slice(0,10).split('-').reverse().join('/'):'';
+const gerRecusada=(g)=>!!g && g.tipo!=='estudo' && g.status==='erro' && /^Recusada pelo projetista/.test(g.erro||'');
+function valTxt(g){ const v=g&&ED.val&&ED.val[g.revisao_id]; if(!v) return ''; const pj=(v.pj&&v.pj.nome)||'projetista da disciplina';
+  if(v.estado==='aceita') return '✓ aceita por '+(v.respondido_nome||pj)+' em '+dBR(v.respondido_em);
+  if(v.estado==='dispensada') return '⚠ publicada sem validação ('+(v.dispensado_nome||'coordenador')+')';
+  if(v.estado==='recusada') return '✕ recusada por '+(v.respondido_nome||pj);
+  return '◷ aguardando validação de '+pj+(v.prazo?' · prazo '+dBR(v.prazo):''); }
+function faixaRec(){ const f=$('faixaRec'); if(!f) return;
+  const L=(ED.ger||[]).filter(g=>g.tipo!=='estudo'), g=L[L.length-1];
+  if(ED.leitura || !gerRecusada(g)){ f.style.display='none'; f.innerHTML=''; return; }
+  const v=ED.val&&ED.val[g.revisao_id]||{}, quem=v.respondido_nome||(v.pj&&v.pj.nome)||'projetista';
+  const mot=v.comentario||String(g.erro||'').replace(/^Recusada pelo projetista[^:]*:\s*/,'');
+  f.innerHTML=`<span><b>${esc(g.revisao_nome)} recusada por ${esc(quem)}</b>${v.respondido_em?' em '+dBR(v.respondido_em):''}: “${esc(mot)}” — as mudanças voltaram para o editor: corrija e gere a próxima revisão. A ${esc(g.revisao_nome)} fica no CDE como devolvida.</span><button class="bt" onclick="gerarVer('${g.id}')">Ver relatório</button>`;
+  f.style.display=''; }
 function seloOps(){
+  try{ faixaRec(); }catch(_){}
   const s=$('seloOps'), n=ED.ops.length, g=ED.congelado;
   s.style.display=(n||g)?'':'none';
   s.textContent= g ? (g.leitura?'só leitura':g.arquivado?'estudo arquivado':gerAndando(g)?(g.tipo==='estudo'?'gerando IFC de estudo…':`gerando ${g.revisao_nome}…`):`congelado · ${g.revisao_nome} gerada`) : n+(n>1?' mudanças':' mudança')+' no estudo';
@@ -1448,12 +1477,12 @@ function histHtml(){
   if(ED.ger.length){
     h+=`<div class="lb" style="margin-top:12px">Já geradas</div>`;
     for(const g of ED.ger){
-      const st=g.status==='erro'||gerParado(g)?`<span class="er">✕ ${gerParado(g)?'sem resposta':'falhou'}</span>`:gerAndando(g)?`<span class="an">◐ gerando</span>`:`<span class="ok">✓</span>`;
+      const st=gerRecusada(g)?`<span class="er">✕ recusada</span>`:g.status==='erro'||gerParado(g)?`<span class="er">✕ ${gerParado(g)?'sem resposta':'falhou'}</span>`:gerAndando(g)?`<span class="an">◐ gerando</span>`:`<span class="ok">✓</span>`;
       if(g.tipo==='estudo'){ const v=linkValido(g);
         h+=`<div class="ger" style="cursor:pointer" onclick="gerarVer('${g.id}')" title="Ver o andamento e o relatório"><div><b>${st} ◇ IFC de estudo</b><i>para: ${esc((g.para_quem||'').slice(0,80))}</i><i>${g.n_ops} mudança${g.n_ops>1?'s':''} · ${hora(g.criado_em)}${g.criado_nome?' · '+esc(g.criado_nome):''}${g.status==='erro'?' · '+esc((g.erro||'').slice(0,90)):g.status==='pronto'?(v?' · link até '+new Date(g.relatorio.expira_em).toLocaleDateString('pt-BR'):' · link expirado'):''}</i></div>
           ${v?`<a class="ac" href="${esc(g.relatorio.url)}" onclick="event.stopPropagation()" title="Baixar o IFC de estudo">baixar ⬇</a>`:'<span class="ac">ver</span>'}</div>`;
         continue; }
-      h+=`<div class="ger" style="cursor:pointer" onclick="gerarVer('${g.id}')" title="Ver o andamento e o relatório"><div><b>${st} ${esc(g.revisao_nome)}</b><i>${g.n_ops} mudança${g.n_ops>1?'s':''} · ${hora(g.criado_em)}${g.criado_nome?' · '+esc(g.criado_nome):''}${g.status==='erro'?' · '+esc((g.erro||'').slice(0,90)):g.status==='pronto'?' · aguardando validação':''}</i></div>
+      h+=`<div class="ger" style="cursor:pointer" onclick="gerarVer('${g.id}')" title="Ver o andamento e o relatório"><div><b>${st} ${esc(g.revisao_nome)}</b><i>${g.n_ops} mudança${g.n_ops>1?'s':''} · ${hora(g.criado_em)}${g.criado_nome?' · '+esc(g.criado_nome):''}${g.status==='erro'?' · '+esc((g.erro||'').slice(0,90)):g.status==='pronto'?' · '+esc(valTxt(g)||'aguardando validação'):''}</i></div>
         ${g.status==='pronto'&&g.arquivo_novo_id?`<button class="ac" onclick="event.stopPropagation();abrirGerada('${g.id}')">abrir ↗</button>`:'<span class="ac">ver</span>'}</div>`;
     }
   }
@@ -1620,7 +1649,7 @@ const ETAPAS_E=['Baixar o IFC original','Aplicar as mudanças','Conferir: reler 
 function etapaIdx(g, a){
   if(g.status==='fila') return -1;
   if(g.status==='processando'){ const e=g.etapa||''; return /^aplicando/.test(e)?1:/^conferindo/.test(e)?2:/^gravando/.test(e)?3:0; }
-  if(g.status==='pronto') return g.tipo==='estudo' ? 4 : (a&&a.frag_status==='pronto' ? 5 : 4);
+  if(g.status==='pronto' || gerRecusada(g)) return g.tipo==='estudo' ? 4 : (a&&a.frag_status==='pronto' ? 5 : 4);
   return -1;
 }
 const linkValido=(g)=> !!g && g.status==='pronto' && !!(g.relatorio&&g.relatorio.url) && Date.parse(g.relatorio.expira_em||0)>Date.now();
@@ -1632,23 +1661,26 @@ window.gerarVer = async function(id){
   if(!g || GER.ver!==id) return;
   let a=null;
   if(g.arquivo_novo_id){ const r=await sb.from('cde_arquivo_auria').select('id,frag_status,frag_progress,frag_error').eq('id',g.arquivo_novo_id).maybeSingle(); a=r.data; }
+  if(g.tipo!=='estudo' && g.revisao_id && !ED.leitura){ const rv=await sb.from('cde_ifc_validacao_auria').select(VAL_COLS).eq('revisao_id',g.revisao_id).maybeSingle(); if(rv.data){ ED.val=ED.val||{}; ED.val[g.revisao_id]=rv.data; } }
   const ehE=g.tipo==='estudo', ETP=ehE?ETAPAS_E:ETAPAS, i=etapaIdx(g,a), R=g.relatorio||{}, sg=R.seg||{}, tit=ehE?'IFC de estudo':g.revisao_nome;
   const det=[ sg.baixar!=null?`${R.mb_origem} MB · ${sg.baixar} s`:'', sg.aplicar!=null?`${(R.linhas_trocadas||0).toLocaleString('pt-BR')} linhas trocadas, ${(R.linhas_novas||0).toLocaleString('pt-BR')} novas · ${sg.aplicar} s`:'',
     sg.conferir!=null?`${confN(R.conferencia).toLocaleString('pt-BR')} peças conferidas · ${sg.conferir} s`:'', ehE?(R.mb_novo?R.mb_novo+' MB':''):(g.revisao_id?'S0 · recebida':''),
     a ? (a.frag_status==='pronto'?'pronto':a.frag_status==='erro'?'falhou':(a.frag_progress!=null?a.frag_progress+'%':'na fila')) : '' ];
-  const fErr=!!(a&&a.frag_status==='erro'), iErr= g.status==='erro' ? etapaAntesErro(g) : fErr ? 4 : -1;
+  const fErr=!!(a&&a.frag_status==='erro'), iErr= gerRecusada(g) ? -1 : g.status==='erro' ? etapaAntesErro(g) : fErr ? 4 : -1;
   const etapas=ETP.map((t,k)=>{ const cls= iErr>=0 ? (k<iErr?'ok':k===iErr?'err':'pend') : (k<i?'ok':k===i?'at':'pend');
     const s= cls==='ok'?'✓':cls==='at'?'◐':cls==='err'?'✕':'○';
     return `<div class="etp ${cls}"><span class="s">${s}</span><span>${t}</span><small>${esc(det[k]||'')}</small></div>`; }).join('');
   const fim=i===ETP.length;
   let corpo;
-  if(g.status==='erro') corpo=`<div class="aviso"><b>Não gerou.</b> ${esc(g.erro||'')}<br>${ehE?'Nada foi gravado: dá para gerar de novo.':'O estudo não congelou: dá para corrigir e gerar de novo.'}</div>`;
+  if(gerRecusada(g)){ const v=(ED.val||{})[g.revisao_id]||{};
+    corpo=`<div class="recusa"><b>${esc(g.revisao_nome)} recusada por ${esc(v.respondido_nome||(v.pj&&v.pj.nome)||'projetista')}${v.respondido_em?' em '+dBR(v.respondido_em):''}.</b> ${esc(v.comentario||g.erro||'')}<br>A ${esc(g.revisao_nome)} ficou no CDE como devolvida. As mudanças voltaram para o editor: corrija e gere a próxima revisão, que pede validação de novo.</div>`; }
+  else if(g.status==='erro') corpo=`<div class="aviso"><b>Não gerou.</b> ${esc(g.erro||'')}<br>${ehE?'Nada foi gravado: dá para gerar de novo.':'O estudo não congelou: dá para corrigir e gerar de novo.'}</div>`;
   else if(fim && ehE) corpo = linkValido(g)
     ? `<div class="congel"><b>✓ IFC de estudo pronto.</b> ${g.n_ops} mudança${g.n_ops>1?'s':''} aplicada${g.n_ops>1?'s':''} e conferida${g.n_ops>1?'s':''}. Fora do CDE; o link vale até ${new Date(R.expira_em).toLocaleString('pt-BR')}.<br>Para: ${esc(g.para_quem||'')}</div>
       <div class="acoes"><a class="bt p" href="${esc(R.url)}">⬇ Baixar ${esc(R.nome_arquivo||'IFC')}</a><button class="bt" onclick="copiarLinkIfc('${g.id}')">Copiar link</button><button class="bt" onclick="gerarRelatorio('${g.id}')">Relatório</button></div>`
     : `<div class="aviso">O link deste IFC de estudo expirou (7 dias) e o arquivo foi apagado. Gere de novo por ⬇ Gerar IFC… — as mudanças continuam no estudo.</div><div class="acoes"><button class="bt" onclick="gerarRelatorio('${g.id}')">Relatório</button></div>`;
   else if(a&&a.frag_status==='erro') corpo=`<div class="aviso"><b>A revisão ${esc(g.revisao_nome)} foi criada no CDE, mas a conversão para o 3D falhou.</b> ${esc(a.frag_error||'')}</div>`;
-  else if(fim) corpo=`<div class="congel"><b>✓ ${esc(g.revisao_nome)} pronta.</b> ${g.n_ops} mudança${g.n_ops>1?'s':''} aplicada${g.n_ops>1?'s':''} e conferida${g.n_ops>1?'s':''} no IFC novo.</div>
+  else if(fim) corpo=`<div class="congel"><b>✓ ${esc(g.revisao_nome)} pronta.</b> ${g.n_ops} mudança${g.n_ops>1?'s':''} aplicada${g.n_ops>1?'s':''} e conferida${g.n_ops>1?'s':''} no IFC novo.<br>${esc(valTxt(g)||'◷ validação pedida ao projetista da disciplina')}${(ED.val||{})[g.revisao_id]&&ED.val[g.revisao_id].estado==='pendente'?' (5 dias úteis).':'.'} A revisão só sai do S0 com o aceite do projetista, ou com “Publicar mesmo assim” do coordenador no CDE.</div>
       <div class="acoes"><button class="bt p" onclick="abrirGerada('${g.id}')">Abrir ${esc(g.revisao_nome)} no editor ↗</button><button class="bt" onclick="abrirGerada('${g.id}',true)">⇄ Comparar ${esc(ED.rev.revisao)} × ${esc(g.revisao_nome)}</button><button class="bt" onclick="gerarRelatorio('${g.id}')">Relatório</button></div>`;
   else corpo=`<div class="nota">O trabalho é do servidor: fechar a aba não interrompe. O selo da barra mostra o andamento.</div>`;
   dlg(`<div class="hd">⬇ ${fim?'':'Gerando '}${esc(tit)}${fim?(ehE?' · pronto':' · pronta'):'…'} <small>${esc(g.criado_nome||'')} · ${hora(g.criado_em)}</small></div>
@@ -1829,7 +1861,10 @@ async function iniciar(){
   const { data:doc } = rev ? await sb.from('cde_documento_auria').select('id,codigo,titulo,empreendimento_id').eq('id',rev.documento_id).maybeSingle() : { data:null };
   if(!doc){ parar('Modelo sem documento no CDE.'); return; }
   let vin=null;
-  if(ehProj) ED.leitura=true;
+  if(ehProj){ ED.leitura=true;
+    if(new URLSearchParams(location.search).get('modo')==='comparar'){   // F4: conferir antes de aceitar
+      const { data:vv } = await sb.from('cde_ifc_validacao_auria').select('revisao_id').eq('revisao_id',rev.id).maybeSingle();
+      if(vv) ED.validar=true; } }
   else {
     ({ data:vin } = await sb.from('analista_empreendimento_auria').select('papel,ativo').eq('analista_id',ED.user.id).eq('empreendimento_id',doc.empreendimento_id).eq('ativo',true).maybeSingle());
     if(!vin){ parar('Você não está vinculado a este empreendimento.'); return; }
@@ -1840,15 +1875,15 @@ async function iniciar(){
   ED.usarM2 = !!(ED.marco && ED.marco.m2);
   document.title='Editor IFC · '+doc.codigo+(rev.revisao?' '+rev.revisao:'');
   $('tbCod').textContent=doc.codigo+(rev.revisao?' · '+rev.revisao:'');
-  $('hEmp').textContent=emp?emp.nome:''; $('uNome').textContent=ED.user.nome; $('uPapel').textContent=ED.leitura?'Projetista · só leitura':coord()?'Coordenador':'Analista';
+  $('hEmp').textContent=emp?emp.nome:''; $('uNome').textContent=ED.user.nome; $('uPapel').textContent=ED.validar?'Projetista · conferência':ED.leitura?'Projetista · só leitura':coord()?'Coordenador':'Analista';
   try{ await opsCarregar(); }catch(e){ parar('Não leu o histórico de mudanças: '+esc(e.message||e)); return; }
-  if(ED.leitura && !ED.estudos.length){ parar('Nenhum estudo deste modelo está compartilhado com você.<br><a href="./" style="color:#9EC1FF">Voltar</a>'); return; }
+  if(ED.leitura && !ED.validar && !ED.estudos.length){ parar('Nenhum estudo deste modelo está compartilhado com você.<br><a href="./" style="color:#9EC1FF">Voltar</a>'); return; }
   try{ localStorage.setItem(ESTK(), ED.est?ED.est.id:'0'); }catch(_){}
-  if(ED.leitura) ['btMarco','btSel','btPrisma','btCmp','btDesf','btRef','btHist','btGerar'].forEach(id=>{ const b=$(id); if(b) b.style.display='none'; });
+  if(ED.leitura) (ED.validar?['btMarco','btSel','btPrisma','btEst','btDesf','btRef','btHist','btGerar']:['btMarco','btSel','btPrisma','btCmp','btDesf','btRef','btHist','btGerar']).forEach(id=>{ const b=$(id); if(b) b.style.display='none'; });
   estMarca();
   { const { data:rd } = await sb.from('cde_revisao_auria').select('revisao').eq('documento_id',doc.id); ED.revsDoc=(rd||[]).map(r=>r.revisao); }
   $('carregando').style.display='none'; $('app').style.display='flex';
-  seloOps(); if(ED.leitura) modo('estudos'); else painelMarco();
+  seloOps(); if(ED.validar){ $('seloOps').style.display=''; $('seloOps').textContent='conferência · só leitura'; } else if(ED.leitura) modo('estudos'); else painelMarco();
 
   try{
     ED.V=await B3.criar($('cena'), { on:{ selecionar:aoSelecionar, dica:(t)=>dica(t) } });
@@ -1876,7 +1911,7 @@ async function iniciar(){
   quadroMarcos();
   await opsMigrarF2();
   await reaplicarDados();
-  if(new URLSearchParams(location.search).get('modo')==='comparar'){ modo('comparar'); dica('Modelo aberto. Escolha a revisão e clique em Comparar.', 6000); window._ED=ED; return; }
+  if(new URLSearchParams(location.search).get('modo')==='comparar'){ { const an=new URLSearchParams(location.search).get('ant'); if(an) CMP.ant=an; } modo('comparar'); dica('Modelo aberto. Escolha a revisão e clique em Comparar.', 6000); window._ED=ED; return; }
   if(ED.ops.length) aplicarPrevia(); else desenharMarcos();
   window._ED=ED;   // depuração
   if(ED.leitura){ limparMarcos(); dica(ED.est?`Estudo “${ED.est.nome}” aberto, só para ver. Não é revisão.`:'Modelo do projetista, sem estudo.', 6000); return; }

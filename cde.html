@@ -806,6 +806,13 @@
   .rev-top{display:flex;align-items:center;gap:10px;padding:11px 14px;background:var(--panel2);flex-wrap:wrap}
   .rev-top .rv{font-family:var(--mono);font-weight:800;font-size:14px}
   .rev-top .dt{font-size:11.5px;color:var(--mut);margin-left:auto}
+  /* F4: revisão editada no Auria — validação do projetista */
+  .val-chip{font-size:11px;font-weight:700;border-radius:999px;padding:2px 9px;border:1px solid var(--line);background:var(--panel);color:var(--txt2);white-space:nowrap}
+  .val-chip.ed{font-family:var(--mono);font-weight:600;color:var(--navy)}
+  .val-chip.pend{border-color:#F0B25B;background:#FBEEDC;color:#7C3E06}
+  .val-chip.ok{border-color:#A7D7B8;background:#EAF6EE;color:#14532D}
+  .val-chip.er{border-color:#F3C7C2;background:#FEF3F2;color:#8A1C1C}
+  .val-chip.disp{border-color:#F0B25B;background:#FFF8EB;color:#7C3E06}
   .rev-files{padding:8px 14px;display:flex;flex-direction:column;gap:6px}
   .afile{display:flex;align-items:center;gap:9px;font-size:13px}
   .afile .ext{font-family:var(--mono);font-size:10px;font-weight:700;color:#fff;background:var(--navy);border-radius:5px;padding:2px 7px;min-width:38px;text-align:center}
@@ -1260,6 +1267,15 @@ setTimeout(_barraPronta, 4000);
 </div>
 
 <!-- Item 67: recodificar pranchas (ISO 19650: o nome do arquivo É o identificador; muda só como correção controlada, com rastro) -->
+<div class="ov" id="ovValDisp">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-h"><div style="flex:1;display:flex;flex-direction:column;gap:4px"><div style="display:flex;align-items:center;gap:8px"><b style="flex:none">Publicar mesmo assim</b><span class="val-chip">só coordenador</span></div><div style="font-size:12px;color:var(--mut)" id="valDispMsg"></div></div><button class="x" onclick="valDispFechar()">×</button></div>
+    <div class="modal-b"><label for="valDispTxt" style="font-size:12.5px;font-weight:700;color:var(--txt2);display:block;margin-bottom:6px">Justificativa (obrigatória, vai para o projetista e fica na ficha):</label>
+      <textarea id="valDispTxt" rows="4" style="width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:9px;padding:9px 11px;font:inherit;font-size:13px;resize:vertical" placeholder="Ex.: obra parada aguardando o shaft; projetista sem resposta há 7 dias úteis."></textarea>
+      <div style="font-size:11.5px;color:var(--mut);margin-top:8px;line-height:1.5">A revisão fica marcada na ficha como <b>⚠ publicada sem validação</b>, com a sua justificativa. O projetista recebe um e-mail avisando.</div></div>
+    <div class="modal-f"><span class="msg" id="valDispErr"></span><span style="flex:1"></span><button class="btn sec" onclick="valDispFechar()">Voltar</button><button class="btn pri" id="valDispGo" onclick="valDispAplicar()">Publicar sem validação</button></div>
+  </div>
+</div>
 <div class="ov" id="ovRecod" onclick="if(event.target===this)recodFechar()">
   <div class="modal">
     <div class="modal-h"><div style="flex:1"><b>Recodificar pranchas</b><div style="font-size:12px;color:var(--mut)">Edite os campos do código conforme o padrão de codificação. O arquivo gravado, o QR e o histórico não mudam; cada prancha recebe o evento "recodificada".</div></div><button class="x" onclick="recodFechar()">×</button></div>
@@ -8476,15 +8492,16 @@ document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ if($('ov').classL
 
 async function renderDetalhe(){
   const d=DOC_SEL; if(!d) return;
-  const revIds=(d.revs||[]).map(r=>r.id); let arqs=[], evs=[], removiveis=new Set();
+  const revIds=(d.revs||[]).map(r=>r.id); let arqs=[], evs=[], removiveis=new Set(); VAL_DOC={};
   if(revIds.length){
     const devIds=(d.revs||[]).filter(r=>r.status==='DEVOLVIDO').map(r=>r.id);
     if(devIds.length && !SEM_ESCRITA){ const rr=await sb.rpc('cde_revs_removiveis',{ p_revs:devIds }); removiveis=new Set(rr.data||[]); }
-    const [ra, re] = await Promise.all([
+    const [ra, re, rv] = await Promise.all([
       sb.from('cde_arquivo_auria').select('id,revisao_id,nome,extensao,tamanho_bytes,storage_path,storage_provider,eh_principal,removido_em,frag_status').in('revisao_id',revIds),
-      sb.from('cde_evento_auria').select('revisao_id,acao,de_status,para_status,usuario_nome,nota,quando').in('revisao_id',revIds).order('quando',{ascending:false}).limit(40)
+      sb.from('cde_evento_auria').select('revisao_id,acao,de_status,para_status,usuario_nome,nota,quando').in('revisao_id',revIds).order('quando',{ascending:false}).limit(40),
+      sb.from('cde_ifc_validacao_auria').select(VAL_COLS).in('revisao_id',revIds)
     ]);
-    arqs=ra.data||[]; evs=re.data||[];
+    arqs=ra.data||[]; evs=re.data||[]; ((rv&&rv.data)||[]).forEach(v=>{ VAL_DOC[v.revisao_id]=v; });
   }
   const porRev={}; arqs.forEach(a=>{ (porRev[a.revisao_id]=porRev[a.revisao_id]||[]).push(a); });
   const revs=(d.revs||[]).slice().sort((a,b)=> new Date(b.recebido_em||0)-new Date(a.recebido_em||0));
@@ -8536,7 +8553,7 @@ async function renderDetalhe(){
     const remover=removiveis.has(r.id)?`<button class="btn sec sm" style="border-color:#A32D2D;color:#A32D2D" onclick="removerArquivosRev('${r.id}')">Remover arquivos (defeito)</button>`:'';
     const acts=(podeAgir&&trans.length)||remover||btnPend?`<div class="rev-acts">${podeAgir&&trans.length?`<span class="lbl">Mover para:</span>${trans.map(([to,label])=>{ const trava=ifcSem3d&&LIBERA.includes(to);
       return `<button class="btn sm" style="background:${STMAP[to]?STMAP[to].cor:'var(--navy)'};color:#fff${trava?';opacity:.45;cursor:not-allowed':''}" ${trava?`disabled title="${esc(travaTxt)}"`:`onclick="mudarStatus('${r.id}','${to}')"`}>${esc(label)}</button>`; }).join('')}`:''}${remover}${btnPend}${podeAgir&&temLibera&&ifcSem3d?`<div class="rev-trava">${esc(travaTxt)}</div>`:''}</div>`:'';
-    return `<div class="rev-item"><div class="rev-top"><span class="rv">${esc(r.revisao)}</span><span class="st" style="background:${s.cor}">${esc(s.rotulo)}</span><span class="dt">recebida ${fmtData(r.recebido_em)}</span></div>${r.motivo?`<div class="rev-motivo">✎ <b>O que mudou:</b> ${esc(r.motivo)}</div>`:''}${r.ressalvas?`<div class="ressalva">⚠ Ressalvas: ${esc(r.ressalvas)}</div>`:''}${encTxt}<div class="rev-files">${filesHtml}</div>${acts}</div>`;
+    return `<div class="rev-item"><div class="rev-top"><span class="rv">${esc(r.revisao)}</span><span class="st" style="background:${s.cor}">${esc(s.rotulo)}</span>${valChip(r)}<span class="dt">recebida ${fmtData(r.recebido_em)}</span></div>${valLinha(r)}${r.motivo?`<div class="rev-motivo">✎ <b>O que mudou:</b> ${esc(r.motivo)}</div>`:''}${r.ressalvas?`<div class="ressalva">⚠ Ressalvas: ${esc(r.ressalvas)}</div>`:''}${encTxt}<div class="rev-files">${filesHtml}</div>${acts}</div>`;
   }).join('') || '<div style="padding:14px;color:var(--mut)">Sem revisões.</div>';
 
   // Histórico / log do documento
@@ -8577,7 +8594,47 @@ async function baixar(path,nome,provider){
   try{ const url = await cdeSignedUrl(path, provider, {download:nome}); window.open(url,'_blank'); }
   catch(e){ alert('Não foi possível gerar o link: '+((e&&e.message)||e)); }
 }
+// ── F4: revisão editada no Auria (editor IFC) pede o aceite do projetista ──
+// O banco recusa liberar (A1/B1/AS_BUILT) sem aceite ou dispensa (trg_cde_rev_guard_validacao).
+// Aqui: o estado na ficha e o "Publicar mesmo assim" do coordenador (ifc_validacao_dispensar).
+var VAL_DOC={};
+const VAL_COLS='revisao_id,estado,prazo,pedida_em,comentario,respondido_nome,respondido_em,justificativa,dispensado_nome,dispensado_em,pj:projetistas_auria(nome)';
+function valDia(d){ return d?String(d).slice(0,10).split('-').reverse().join('/'):''; }
+function valQuem(v){ return (v.pj&&v.pj.nome)||'projetista da disciplina'; }
+function valChip(r){ const v=VAL_DOC[r.id]; if(!v) return '';
+  const st= v.estado==='aceita'?`<span class="val-chip ok">✓ aceita por ${esc(v.respondido_nome||valQuem(v))}</span>`
+    : v.estado==='recusada'?`<span class="val-chip er">✕ recusada</span>`
+    : v.estado==='dispensada'?`<span class="val-chip disp">⚠ publicada sem validação</span>`
+    : `<span class="val-chip pend">◷ aguardando validação</span>`;
+  return `<span class="val-chip ed" title="Revisão gerada pela coordenação no editor IFC do Auria a partir da revisão do projetista">✎ editada no Auria</span>${st}`; }
+function valLinha(r){ const v=VAL_DOC[r.id]; if(!v) return '';
+  if(v.estado==='aceita') return `<div class="rev-motivo">✓ <b>Aceita por ${esc(v.respondido_nome||valQuem(v))}</b> em ${esc(fmtData(v.respondido_em))}, com responsabilidade técnica.${v.comentario?' '+esc(v.comentario):''}</div>`;
+  if(v.estado==='recusada') return `<div class="rev-motivo">✕ <b>Recusada por ${esc(v.respondido_nome||valQuem(v))}</b> em ${esc(fmtData(v.respondido_em))}: “${esc(v.comentario||'')}”. As mudanças voltaram ao editor para gerar a próxima revisão.</div>`;
+  if(v.estado==='dispensada') return `<div class="rev-motivo">⚠ <b>Publicada sem validação do projetista</b> por ${esc(v.dispensado_nome||'coordenador')} em ${esc(fmtData(v.dispensado_em))}. Justificativa: ${esc(v.justificativa||'')}</div>`;
+  return `<div class="rev-motivo">◷ <b>Aguardando validação de ${esc(valQuem(v))}</b> · pedida em ${esc(valDia(v.pedida_em))}${v.prazo?' · prazo '+esc(valDia(v.prazo)):''}. Só é liberada com o aceite do projetista, ou com “Publicar mesmo assim” (coordenador).</div>`; }
+let VAL_DISP=null;
+function valDispAbrir(revId, novo, msg){
+  const rev=(DOC_SEL&&DOC_SEL.revs||[]).find(x=>x.id===revId), v=VAL_DOC[revId];
+  VAL_DISP={ revId, novo };
+  $('valDispMsg').textContent = msg || ('A '+(rev?rev.revisao:'revisão')+' foi editada no Auria e ainda não foi aceita pelo projetista responsável'+(v?' ('+valQuem(v)+')':'')+'. Aguarde a validação ou publique sem ela.');
+  $('valDispTxt').value=''; $('valDispErr').textContent=''; $('valDispGo').disabled=false;
+  $('ovValDisp').classList.add('on'); setTimeout(()=>$('valDispTxt').focus(),50);
+}
+function valDispFechar(){ $('ovValDisp').classList.remove('on'); VAL_DISP=null; }
+async function valDispAplicar(){
+  if(!VAL_DISP) return; const j=($('valDispTxt').value||'').trim();
+  if(j.length<10){ $('valDispErr').textContent='Escreva a justificativa (ela vai para o projetista).'; $('valDispTxt').focus(); return; }
+  const { revId, novo }=VAL_DISP; $('valDispGo').disabled=true; $('valDispErr').textContent='Gravando…';
+  try{
+    const { error }=await sb.rpc('ifc_validacao_dispensar',{ p_revisao:revId, p_justificativa:j }); if(error) throw error;
+    VAL_DOC[revId]=Object.assign({}, VAL_DOC[revId]||{}, { revisao_id:revId, estado:'dispensada', justificativa:j, dispensado_nome:(USER.user_metadata&&USER.user_metadata.nome)||USER.email, dispensado_em:new Date().toISOString() });
+    valDispFechar(); await mudarStatus(revId, novo);
+  }catch(e){ $('valDispErr').textContent='Não gravou: '+((e&&e.message)||e); $('valDispGo').disabled=false; }
+}
 async function mudarStatus(revId,novo){
+  if(['A1','B1','AS_BUILT'].includes(novo) && VAL_DOC[revId]){ const v=VAL_DOC[revId];
+    if(v.estado==='pendente'){ valDispAbrir(revId, novo); return; }
+    if(v.estado==='recusada'){ alert('Esta revisão foi recusada pelo projetista. Corrija no editor IFC e gere uma nova revisão.'); return; } }
   const est=(STMAP[novo]&&STMAP[novo].estado)||'RECEBIDO'; const upd={status:novo,estado:est}; const agora=new Date().toISOString();
   if(novo==='S3'){ upd.analisado_por=USER.id; upd.analisado_em=agora; }
   if(['A1','B1'].includes(novo)){ upd.aprovado_por=USER.id; upd.aprovado_em=agora; }
@@ -8602,7 +8659,9 @@ async function mudarStatus(revId,novo){
       if(rm&&rm.length) await removerArquivosRev(revId);
     }
     if(RAMO_OBRA===false && typeof filaObraCarregar==='function'){ /* nada: fila é do perfil obra */ }
-  }catch(e){ const m=(e&&e.message)||String(e); alert(/permission|row-level|policy|42501/i.test(m)?'Sem permissão para alterar o status.':'Erro: '+m); }
+  }catch(e){ const m=(e&&e.message)||String(e);
+    if(/editada no Auria/.test(m) && /Publicar mesmo assim/.test(m)){ if(b) b.disabled=false; valDispAbrir(revId, novo, m); return; }
+    alert(/permission|row-level|policy|42501/i.test(m)?'Sem permissão para alterar o status.':'Erro: '+m); }
 }
 
 // Item 9g (2026-12-17): encerrar a pendência do 3D sem revisão nova. Motivo obrigatório;
