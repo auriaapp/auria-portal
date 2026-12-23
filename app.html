@@ -16457,7 +16457,7 @@ function mkPode(){ if(ronConv()) return ronPodeDesenhar(); if(APP_RO||APP_PJ||(t
 function mkPid(){ return (typeof _pranchaFocoId==='function') ? _pranchaFocoId() : (PRANCHA&&PRANCHA.id); }
 function mkLayer(pid){ return LAYERS.find(L=>L&&L.prancha&&L.prancha.id===pid); }
 function mkVisivel(m){ if(typeof MED_OCULTAS!=='undefined' && MED_OCULTAS.has(m.id)) return false;   // item 251
-  const L=mkLayer(m.prancha_id); if(m.tipo==='balao' && (m.dados||{}).reuniao && (typeof REU==='undefined' || m.dados.reuniao!==REU)) return false;   // item 128: balão de reunião só com a reunião aberta
+  const L=mkLayer(m.prancha_id); if(m.prancha_id && m._pp && !L) return false;   // item 258: presa a uma prancha que não está aberta if(m.tipo==='balao' && (m.dados||{}).reuniao && (typeof REU==='undefined' || m.dados.reuniao!==REU)) return false;   // item 128: balão de reunião só com a reunião aberta
   return (!(m.dados||{}).cam || !!(L && L.visible!==false)) && (m.pg||1)===V.pageNum && !(typeof MK_OCULTA_ANT!=='undefined' && MK_OCULTA_ANT && mkAntiga(m)); }
 function mkPt(e){ const r=$('stage').getBoundingClientRect(); return screenToPage(e.clientX-r.left, e.clientY-r.top); }
 function mkProxNum(){ return MARCS.filter(m=>m.tipo==='balao').reduce((x,m)=>Math.max(x,m.numero||0),0)+1; }
@@ -16471,8 +16471,10 @@ function _mkPts(d){ return { a:d.a?Object.assign({},d.a):undefined, b:d.b?Object
 function _mkConv(d,f){ const o=Object.assign({},d); if(d.a) o.a=Object.assign({},d.a,f(d.a)); if(d.b) o.b=Object.assign({},d.b,f(d.b)); if(Array.isArray(d.pts)) o.pts=d.pts.map(q=>Object.assign({},q,f(q))); return o; }
 function _mkAplica(m){ if(!m||!m._pp||!m.dados) return; const L=mkLayer(m.prancha_id); if(!L) return;
   const B=_mkConv(m._pp, q=>_camParaBase(L,q.nx,q.ny)); if(B.a) m.dados.a=B.a; if(B.b) m.dados.b=B.b; if(B.pts) m.dados.pts=B.pts; }
-function _mkIn(r){ if(!r||!r.dados||r.dados.ref!=='p') return r; const d=Object.assign({},r.dados); delete d.ref; r.dados=d; r._pp=_mkPts(d); _mkAplica(r); return r; }
+function _mkIn(r){ if(r&&r.dados&&r.dados.ref==='a'){ const d=Object.assign({},r.dados); delete d.ref; r.dados=d; delete r._pp; return r; }   // item 258: geral da análise
+  if(!r||!r.dados||r.dados.ref!=='p') return r; const d=Object.assign({},r.dados); delete d.ref; r.dados=d; r._pp=_mkPts(d); _mkAplica(r); return r; }
 function _mkDb(m, dados){ dados=dados||m.dados; if(!dados||typeof dados!=='object' || m.tipo==='rastro') return dados;
+  if(!m.prancha_id){ const o=Object.assign({},dados); delete o._cur; delete o.cam; o.ref='a'; delete m._pp; return o; }   // item 258: geral = pontos na base aberta
   const L=mkLayer(m.prancha_id);
   if(L){ const o=_mkConv(dados, q=>_baseParaCam(L,q.nx,q.ny)); delete o._cur; o.ref='p'; m._pp=_mkPts(o); return o; }
   if(m._pp){ const o=Object.assign({},dados); if(m._pp.a) o.a=m._pp.a; if(m._pp.b) o.b=m._pp.b; if(m._pp.pts) o.pts=m._pp.pts; o.ref='p'; return o; }
@@ -16522,6 +16524,19 @@ async function mkGravar(m){
   }catch(e){ MARCS=MARCS.filter(x=>x!==m); rvAlerta('Não consegui gravar a marcação: '+_anErroMsg(e)); }
   mkRender();
 }
+// Item 258: prender a marcação a uma prancha (pid) ou torná-la geral da análise (pid null).
+// Memória em coordenadas da base: Presa→Geral fica onde está na tela; Geral→Presa passa a seguir a prancha.
+async function mkPrender(m, pid, doc, rev, dados){
+  if(!m || m._ad!=null || m.tipo==='rastro') return;
+  if(ronConv()){ rvAviso('Na reunião, só quem é da análise muda isto.'); return; }
+  mkUndoPush({k:'pin', ref:m, pid:m.prancha_id||null, doc:m.cde_documento_id||null, rev:m.cde_revisao_id||null, antes:m.dados});
+  m.prancha_id=pid||null; m.cde_documento_id=doc||null; m.cde_revisao_id=rev||null; if(dados) m.dados=dados;
+  delete m._pp; if(!pid && m.dados && m.dados.cam!=null){ const d=Object.assign({},m.dados); delete d.cam; m.dados=d; }
+  const db=_mkDb(m); _MK_GSIG=''; mkRender(); if(m._local || String(m.id).startsWith('tmp')) return;
+  try{ const { error }=await sb.from('analise_marcacao_auria').update({ prancha_id:m.prancha_id, cde_documento_id:m.cde_documento_id, cde_revisao_id:m.cde_revisao_id, dados:db, atualizado_em:new Date().toISOString() }).eq('id',m.id); if(error) throw error; ronAvisarMarcas(); }
+  catch(e){ rvAlerta('Não consegui mudar a marcação: '+_anErroMsg(e)); }
+}
+function mkTornarGeral(id){ const m=MARCS.find(x=>x.id===id); if(!m||!mkPode()) return; const g=mkUndoAbre(); mkPrender(m,null,null,null); mkUndoFecha(g); rvAviso('Agora é geral da análise: aparece sempre, fixa na folha.'); }
 async function mkAtualizar(m, dados, antes){
   if(m._ad!=null){ if(!APT_EDIT) return; mkUndoPush({k:'apt',antes:JSON.stringify(APT_EDIT.drawings_json||[]),apt:APT_EDIT});
     m.dados=dados; APT_EDIT.drawings_json[m._ad]=mkParaDesenho(m); mkRender(); return; }
@@ -16650,6 +16665,7 @@ function mkDesfazerUlt(){
     const cur=op.ref && (MARCS.includes(op.ref)?op.ref:MARCS.find(x=>x.id===op.ref.id));
     if(op.k==='add'){ if(cur) mkApagar(cur.id); }
     else if(op.k==='mod'){ if(cur) mkAtualizar(cur, op.antes); }
+    else if(op.k==='pin'){ if(cur) mkPrender(cur, op.pid, op.doc, op.rev, op.antes); }   // item 258
     else if(op.k==='del'){ const c=op.copia, _d=JSON.parse(JSON.stringify(c.dados||{})); if(_d.z0==null) _d.z0=_mkZLeg(); const n=Object.assign(mkNova(c.tipo, _d), { prancha_id:c.prancha_id, pg:c.pg, cde_documento_id:c.cde_documento_id, cde_revisao_id:c.cde_revisao_id, _an:true }, c.numero?{numero:c.numero}:{});
       mkGravar(n); }
   }); } finally { MK_DESFAZENDO=false; }
@@ -16899,6 +16915,7 @@ const MK_SEC_KEYS={ cor:['cor'], sw:['sw'], ls:['ls'], pt:['pt'], ptA:['pt'], ar
   simbTx:['txt'], corte:['txt','inv'], vista:['txt','f','rot'], detalhe:['txt','f'], norte:['rot'], cotaMed:['nome','un','hv'], cotaTerm:['term'], medNome:['nome'] };
 function mkTemProp(tipo,k){ return (MK_SECS[tipo]||[]).some(s=>(MK_SEC_KEYS[s]||[]).includes(k)); }
 function mkVal(m,k){ const d=m.dados||{};
+  if(k==='geral') return !m.prancha_id;   // item 258
   switch(k){ case 'cor': return d.cor||(m.tipo==='marcador'?'#F1C40F':m.tipo==='imagem'?'':'#E74C3C'); case 'sw': { const v=_mkSw(m); return MK_SW.reduce((a,b)=>Math.abs(b-v)<Math.abs(a-v)?b:a); }
     case 'ls': return _mkLs(d); case 'pt': return _mkPt(m); case 'tam': return d.tam||'M'; case 'fill': return d.fill||'none'; case 'fo': return d.fo!=null?+d.fo:.15;
     case 'op': return _mkOp(m); case 'neg': return !!d.neg; case 'fundo': return !!d.fundo; case 'borda': return m.tipo==='chamada'?d.borda!==false:!!d.borda;
@@ -16941,7 +16958,11 @@ function mkPainelHtml(objs, ferr){
     tx:()=>`<div class="mkpSec">${lb('Texto')}<div class="mkpChs">${chips('tam',[['P','P'],['M','M'],['G','G']])}<span class="mkpSp"></span>${tog('neg','N','font-weight:900')}${tog('borda','borda')}</div></div>`,
     cam:()=>{ const c=v('cam'), Ls=[...new Set(objs.map(o=>o.prancha_id))].map(id=>mkLayer(id)), L=Ls.length===1?Ls[0]:null, o=objs[0];
       const ref=objs.length===1&&L?`<div class="mkpNt">Feita na <span class="discChip">${esc(_camCod(L))}</span>${o.cde_revisao_id&&typeof MK_REVS!=='undefined'&&MK_REVS.get(o.cde_revisao_id)?' '+esc(MK_REVS.get(o.cde_revisao_id)):''} · ${o.criado_em?new Date(o.criado_em).toLocaleDateString('pt-BR'):''}</div>`:'';
-      return `<div class="mkpSec">${lb('Aparece')}<div class="mkpSeg"><button class="${c===false?'on':''}" onclick="mkProp('cam',false)">com a análise</button><button class="${c===true?'on':''}" onclick="mkProp('cam',true)">só com ${L?'a '+esc(_camSigla(L)):'a camada'}</button></div>${ref}</div>`; },
+      // item 258: Presa a [prancha] × Geral da análise; presa ainda pode sumir com a camada (item 121)
+      const gr=v('geral'), F=mkLayer(mkPid())||LAYERS[0], Lp=L||(gr===true?F:null);
+      return `<div class="mkpSec">${lb('Presa a')}<div class="mkpSeg"><button class="${gr===false?'on':''}" title="Acompanha a prancha quando ela é alinhada ou vira base" onclick="mkProp('geral',false)">${Lp?'a '+esc(_camSigla(Lp)):'a prancha'}</button><button class="${gr===true?'on':''}" title="Fica fixa na folha da análise e aparece sempre" onclick="mkProp('geral',true)">Geral da análise</button></div>`
+        +(gr===false?`<div class="mkpChs" style="margin-top:6px"><button class="mkpCh ${c===true?'on':''}" onclick="mkProp('cam',${c===true?'false':'true'})">some quando ${L?'a '+esc(_camSigla(L)):'a camada'} é desligada</button></div>${ref}`
+          :gr===true?`<div class="mkpNt">Fixa na folha da análise: não anda ao alinhar camadas e aparece sempre.</div>`:'')+`</div>`; },
     gab:()=>{ const g=v('g'), w=v('w'), dr=v('dir'), um=g!==MK_MISTO;
       const pc=(id,t,ex)=>`<button class="mkpCh ${g===id?'on':''}" onclick="mkProp('gab',${q(Object.assign({g:id},ex||{}))})">${t}</button>`;
       return `<div class="mkpSec">${lb('Peça', um&&g!=='porta'?String(MK_GAB[g].w.toFixed(2)+' × '+MK_GAB[g].h.toFixed(2)).replace(/\./g,',')+' m':null)}<div class="mkpChs">${pc('porta','Porta',{w:.8})}${pc('pia','Lavatório')}${pc('vaso','Vaso')}</div></div>`
@@ -16967,6 +16988,10 @@ function mkProp(k,v){
   const vv=(k==='gab'&&v&&typeof v==='object')?v:{[k]:v};
   if(MK_TOOL!=='sel'){ if(MK_TOOL==='medir') return; MK_PADRAO[MK_TOOL]=Object.assign({},MK_PADRAO[MK_TOOL]||{},vv); mkPadSalvar(); mkRegua(); try{ renderDrawings(); }catch(_){} return; }
   const objs=mkSelObjs(); if(!objs.length || !mkPodeAqui()) return;
+  if(k==='geral'){ const g=mkUndoAbre(), F=mkLayer(mkPid())||LAYERS[0], fp=(F&&F.prancha)||{};   // item 258
+    objs.forEach(m=>{ if(m._ad!=null) return; if(v){ if(m.prancha_id) mkPrender(m,null,null,null); }
+      else if(!m.prancha_id && fp.id && !fp._ref) mkPrender(m, fp.id, fp.cde_documento_id||null, fp._cde_revisao_id||fp.cde_revisao_id||null); });
+    mkUndoFecha(g); mkRender(); return; }
   const g=mkUndoAbre();
   objs.forEach(m=>{ if(k==='cam'?m._ad!=null:!mkTemProp(m.tipo,k)) return; const nd=Object.assign({},m.dados,vv); if(k==='ls') delete nd.tr;
     if(k==='hv' && m.tipo==='cota'){ if(!v) delete nd.hv; nd.metros=_mkCotaMetros(nd); }
@@ -17486,14 +17511,16 @@ function mkLista(){
     +`<div class="mkFil">${[['todas','Todas'],['minhas','Minhas'],['nuvens','Nuvens'],['textos','Textos'],['medidas','Medidas'],['rev','Desta revisão']].map(([k,t])=>`<button class="${MK_FILT===k?'on':''}" onclick="MK_FILT='${k}';mkLista()">${t}</button>`).join('')}</div>`
     +(LIS.length?'':'<div class="mkVz" style="padding:10px">Nenhuma marcação neste filtro.</div>');
   grupos.forEach((ms,pid)=>{
-    const L=mkLayer(pid), cod=(L&&L.prancha&&(L.prancha.codigo||L.prancha.arquivo_nome||L.nome))||'Prancha fora da tela';
-    h+=`<div class="mkGr"><span class="ap-cod">${esc(cod)}</span><i>${ms.length}</i></div>`;
+    const L=mkLayer(pid), geral=pid==='—', fech=!L&&!geral&&ms.some(m=>m._pp), m0=ms[0]||{};
+    const dc=(!L&&!geral&&typeof RV_DOCS!=='undefined')?(RV_DOCS.find(d=>d.id===m0.cde_documento_id)||null):null;
+    const cod=geral?'Geral da análise':(L&&L.prancha&&(L.prancha.codigo||L.prancha.arquivo_nome||L.nome))||(dc&&dc.codigo)||'Prancha fora da tela';
+    h+=`<div class="mkGr"><span class="${geral?'':'ap-cod'}">${esc(cod)}</span>${fech?`<span style="color:var(--mut)">· prancha fechada</span>${dc?`<button class="btn-sec" style="padding:1px 7px;font-size:10.5px" title="Abrir como camada para ver estas marcações" onclick="rvAbrir2d('${esc(dc.id)}','camada')">Abrir</button>`:''}`:''}<i>${ms.length}</i></div>`;
     ms.forEach(m=>{ const d=m.dados||{};
       if(m.tipo==='rastro'){ const ap=APTS.find(a=>a.id===d.apt);
         h+=`<div class="mkIt rs" onclick="mkRastroAbrir('${esc(m.id)}')" title="Abrir o apontamento"><span class="ic" style="color:${ap?corPrio(ap.prioridade):'var(--mut)'}">${_mkIc('rastro',15)}</span><span class="tx"><b><span class="ap-cod">${esc(d.apt||'?')}</span> · ${esc((ap&&ap.titulo)||d.titulo||'')}</b><small>${ap?`<span class="ap-st" style="background:${corStatus(ap.status)}22;color:${corStatus(ap.status)}">${esc(ap.status||'—')}</span>`:'apagado'}${ap&&ap.prazo_min?' · prazo '+esc(ap.prazo_min):''} · ${d.anexo?'anexada':'virou apontamento'} ${dt(m.criado_em)}</small></span>${pode&&!d.anexo&&ap?`<button class="x" title="Desfazer (só se ainda não chegou a ninguém)" onclick="event.stopPropagation();mkDesfazer('${esc(m.id)}')">↶</button>`:''}${pode?`<button class="x" title="Tirar o rastro da análise (o apontamento continua)" onclick="event.stopPropagation();mkApagar('${esc(m.id)}')">✕</button>`:''}</div>`;
         return; }
       const rot=MED_TIPOS.includes(m.tipo)||MK_SIMB_TIPOS.includes(m.tipo)?_medRot(m):m.tipo==='cota'?((d.metros!=null?d.metros.toFixed(2).replace('.',','):'—')+' m · cota'):m.tipo==='area'?((d.m2!=null?d.m2.toFixed(2).replace('.',','):'—')+' m² · área'):m.tipo==='carimbo'?(d.txt||'Carimbo'):m.tipo==='balao'?(m.numero+' · balão'+(d.preso&&MARCS.some(x=>x.id===d.preso)?' na '+MK_NOME[(MARCS.find(x=>x.id===d.preso)||{}).tipo].toLowerCase():'')):(m.tipo==='imagem'?('Adesivo'+(d.txt?' · '+String(d.txt).split('\n')[0]:'')):['texto','chamada'].includes(m.tipo)?(d.txt||MK_NOME[_mkTp(m)]):MK_NOME[_mkTp(m)]);
-      h+=`<div class="mkIt ${MK_SELS.has(m.id)?'on':''} ${L?'':'fora'}" onclick="if(event.shiftKey){ mkSel('${esc(m.id)}',true); mkRender(); } else mkIr('${esc(m.id)}')" title="${L?'Mostrar na prancha':'Abra esta prancha para ver a marcação'}"><span class="ic" style="color:${d.cor||(m.tipo==='marcador'?'#F1C40F':'#E74C3C')}">${_mkIc(_mkTp(m),15)}</span><span class="tx"><b>${esc(rot)}</b><small>${esc(m.autor_nome||'')} · ${dt(m.criado_em)}${(m.pg||1)>1?' · pág. '+m.pg:''}${mkAntiga(m)?` · <span class="mkRevTag">${esc(mkRevNome(m.cde_revisao_id))}</span>`:''}</small></span>${pode&&mkAntiga(m)?`<button class="x" title="Trazer para a ${esc(mkRevNome(mkRevAtual(m)))} (revisão atual)" onclick="event.stopPropagation();mkTrazer('${esc(m.id)}')">↥</button>`:''}${pode?`<button class="x" title="Apagar" onclick="event.stopPropagation();mkApagar('${esc(m.id)}')">✕</button>`:''}</div>`; });
+      h+=`<div class="mkIt ${MK_SELS.has(m.id)?'on':''} ${L||!m.prancha_id||!m._pp?'':'fora'}" onclick="if(event.shiftKey){ mkSel('${esc(m.id)}',true); mkRender(); } else mkIr('${esc(m.id)}')" title="${L||!m.prancha_id||!m._pp?'Mostrar na prancha':'Abra esta prancha para ver a marcação'}"><span class="ic" style="color:${d.cor||(m.tipo==='marcador'?'#F1C40F':'#E74C3C')}">${_mkIc(_mkTp(m),15)}</span><span class="tx"><b>${esc(rot)}</b><small>${esc(m.autor_nome||'')} · ${dt(m.criado_em)}${(m.pg||1)>1?' · pág. '+m.pg:''}${mkAntiga(m)?` · <span class="mkRevTag">${esc(mkRevNome(m.cde_revisao_id))}</span>`:''}</small></span>${pode&&!L&&m.prancha_id&&m._pp?`<button class="x" title="Tornar geral da análise (aparece sempre, onde estava na prancha)" onclick="event.stopPropagation();mkTornarGeral('${esc(m.id)}')">↥</button>`:''}${pode&&mkAntiga(m)?`<button class="x" title="Trazer para a ${esc(mkRevNome(mkRevAtual(m)))} (revisão atual)" onclick="event.stopPropagation();mkTrazer('${esc(m.id)}')">↥</button>`:''}${pode?`<button class="x" title="Apagar" onclick="event.stopPropagation();mkApagar('${esc(m.id)}')">✕</button>`:''}</div>`; });
   });
   el.innerHTML=h+_mkAntigasHtml();
 }
@@ -17572,7 +17599,7 @@ function medPainelHtml(){
   return h; }
 async function mkIr(id){
   const m=MARCS.find(x=>x.id===id); if(!m) return; const L=mkLayer(m.prancha_id);
-  if(!L){ rvAviso('Abra a prancha desta marcação para vê-la.'); return; }
+  if(!L && !mkVisivel(m)){ rvAviso('Abra a prancha desta marcação para vê-la.'); return; }
   if(!MK_ON && !(ronConv()&&!mkPode())) mkToggle(true); if(MK_TOOL!=='sel') mkFerr('sel');
   mkSel(id); MK_OCULTA=false;
   if((m.pg||1)!==V.pageNum){ V.pageNum=m.pg||1; try{ F.valido=false; await carregarPagina(); }catch(_){} }
