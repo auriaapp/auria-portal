@@ -755,6 +755,7 @@ body.capOn{overflow:hidden}
     <div class="fg"><label>Visibilidade</label><div style="font-size:12.5px;color:var(--txt2);padding-top:4px"><svg class="ic" style="vertical-align:-2px"><use href="#i-lock"/></svg> Coordenação do empreendimento + pessoas marcadas</div></div>
     <div class="fg"><label>Opções</label>
      <label class="ck"><input type="checkbox" id="fCrit"> Crítico</label>
+     <label class="ck" title="O e-mail vai só para os marcados (não vai para quem está como interno nem para você)"><input type="checkbox" id="fAv"> <span id="fAvRot">Avisar os marcados por e-mail</span></label>
      <label class="ck" id="fKbW"><input type="checkbox" id="fKb"> Criar cartão no meu Kanban</label>
     </div>
    </div>
@@ -1559,7 +1560,12 @@ function renderComs(){
 }
 
 // ── ações ───────────────────────────────────────────────────────────────────
-async function critico(v){ try{ const {error}=await sb.rpc('diario_critico',{p_item:SEL,p_critico:v}); if(error) throw error; rtAvisar(SEL,'edit'); await carregarItens(); await carregarComs(); toast(v?'Marcado como crítico.':'Deixou de ser crítico.'); }catch(e){ falha(e); } }
+async function critico(v){
+  // item 6: ao marcar crítico pelo detalhe, pergunta se avisa por e-mail os marcados (se houver alguém para avisar)
+  let av=false;
+  if(v){ const it=ITENS.find(i=>i.id===SEL), qs=(MARC[SEL]||[]).filter(m=>!m.interno&&m.usuario_id!==USER.id);
+    if(qs.length) av=confirm('Marcar '+(it?it.codigo:'o registro')+' como crítico.\n\nAvisar por e-mail '+(qs.length===1?qs[0].nome:'os '+qs.length+' marcados ('+qs.map(m=>m.nome.split(' ')[0]).join(', ')+')')+'?\n\nOK = marcar e avisar · Cancelar = só marcar'); }
+  try{ const {error}=await sb.rpc('diario_critico',{p_item:SEL,p_critico:v,p_avisar:av}); if(error) throw error; rtAvisar(SEL,'edit'); await carregarItens(); await carregarComs(); toast(v?(av?'Marcado como crítico. Os marcados recebem o aviso por e-mail.':'Marcado como crítico.'):'Deixou de ser crítico.'); }catch(e){ falha(e); } }
 async function situacao(s){
   const it=ITENS.find(i=>i.id===SEL); if(!it) return;
   let obs=null, data=null;
@@ -1675,6 +1681,9 @@ function abrirForm(id, pre){   // pre (opcional): {tags, afeta:[ids], dias}
   $('fSalvar').textContent=it?'Salvar':'Registrar';
   $('fTitulo').value=it?it.titulo:''; $('fTexto').value=it?it.texto:''; $('fTexto')._mencoes=[];
   $('fPrazo').value=it&&it.prazo?it.prazo:''; $('fCrit').checked=!!(it&&it.critico);
+  // item 6: e-mail só se quem registra pedir; crítico novo já vem ligado (dá para desligar)
+  FM.critAntes=!!(it&&it.critico); $('fAv').checked=false; fmAvRot();
+  $('fCrit').onchange=()=>{ if(!FM.critAntes) $('fAv').checked=$('fCrit').checked; fmAvRot(); };
   $('fKb').checked=false; $('fKbW').style.display=it?'none':'';
   $('fSt').textContent='';
   const etapas=Object.keys(ETAPA_NOME);
@@ -1683,6 +1692,9 @@ function abrirForm(id, pre){   // pre (opcional): {tags, afeta:[ids], dias}
   $('fEtapa').onchange=()=>{ FM.etapaManual=true; $('fEtSug').textContent=''; };
   fmRender(); sugerirEtapa();
   $('ovForm').classList.add('on'); setTimeout(()=>$('fTitulo').focus(),50);
+}
+function fmAvRot(){   // em edição, só quem for marcado agora recebe (ou todos, se virou crítico agora)
+  $('fAvRot').textContent=(!FM.id||(!FM.critAntes&&$('fCrit').checked))?'Avisar os marcados por e-mail':'Avisar por e-mail quem eu marcar agora';
 }
 function sugerirEtapa(){
   if(!FM||FM.etapaManual) return;
@@ -1737,13 +1749,14 @@ async function salvarForm(){
   if(FM.tags.includes('intercorrencia')&&$('fIcDias').value&&!(+$('fIcDias').value>=1&&+$('fIcDias').value<=3650&&Number.isInteger(+$('fIcDias').value))){ toast('Dias: use um número inteiro a partir de 1.',true); $('fIcDias').focus(); return; }
   const tx=$('fTexto');
   const btn=$('fSalvar'); btn.disabled=true; $('fSt').textContent='Salvando…';
+  const marcAntes=new Set(FM.id?(MARC[FM.id]||[]).map(m=>m.usuario_id):[]);   // item 6 (antes de recarregar)
   try{
     // item 12: manda a versão de quando o formulário abriu; se mudou, junta (e pergunta só o que os dois mudaram)
     let v=snapForm(), juntou='';
     const pDe=(v,versao)=>({ id:FM.id, empreendimento_id:EMP.id, tags:v.tags, disciplinas:v.disciplinas, etapa:v.etapa, titulo:v.titulo, texto:v.texto,
       critico:v.critico, prazo:v.prazo, vinculos:v.vinculos, anexos:v.anexos,
       marco_data:v.marco_data, afeta:v.afeta.map(a=>({t:a.t,id:a.id})), ic:v.tags.includes('intercorrencia')?v.ic:null,
-      marcados:v.marcados.map(m=>({usuario_id:m.usuario_id,responsavel:!!m.responsavel,interno:!!m.interno})), versao:versao||null });
+      marcados:v.marcados.map(m=>({usuario_id:m.usuario_id,responsavel:!!m.responsavel,interno:!!m.interno})), versao:versao||null, avisar:$('fAv').checked });
     let p=pDe(v,FM.versao), row=null;
     for(let tent=0;;tent++){
       const r=await sb.rpc('diario_salvar',{p});
@@ -1769,7 +1782,12 @@ async function salvarForm(){
     if(!FM.id && $('fKb').checked){ SEL=row.id; await carregarItens(); await criarCartao(); }
     rtAvisar(row.id, FM.id?'edit':'novo');
     fecharOv('ovForm'); await carregarItens(); await selecionar(row.id);
-    toast(juntou?'Registro salvo, junto com a alteração de '+juntou+'.':FM.id?'Registro salvo.':'Registro '+row.codigo+' criado.');
+    // item 6: quantos recebem o e-mail (o banco decide de novo; isto é só o aviso na tela)
+    let nAv=0;
+    if(p.avisar){ const antes=marcAntes, virou=FM.id&&!FM.critAntes&&v.critico;
+      nAv=v.marcados.filter(m=>!m.interno&&m.usuario_id!==USER.id&&(!FM.id||virou||!antes.has(m.usuario_id))).length; }
+    const avTxt=nAv?' Aviso por e-mail para '+(nAv===1?'1 pessoa':nAv+' pessoas')+'.':'';
+    toast((juntou?'Registro salvo, junto com a alteração de '+juntou+'.':FM.id?'Registro salvo.':'Registro '+row.codigo+' criado.')+avTxt);
   }catch(e){ falha(e); $('fSt').textContent=''; }
   finally{ btn.disabled=false; }
 }
