@@ -1423,6 +1423,10 @@ html[data-tema=claro] .rvPr .cod{color:#1E3A8A}
 .rvPr.e1>.est{grid-column:1;grid-row:1;align-self:stretch;margin:-7px 0;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;transform:rotate(180deg);font:800 9px/1 'Segoe UI',system-ui,sans-serif;letter-spacing:.9px;color:var(--mut);white-space:nowrap}
 .rvPr.e1>.est.b{background:var(--panel2);color:var(--txt)}
 .rvPr.e1>.est.f{background:var(--rvLar);color:#1a1205}
+.rvPr.ref{border-style:dashed}
+#refBar{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:9px;background:rgba(27,39,64,.97);border:1px solid #2C3B5C;border-radius:9px;padding:6px 8px 6px 10px;color:#E7EDF8;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.35);white-space:nowrap}
+#refBar .rv{font-family:Consolas,monospace;font-size:10.5px;font-weight:700;background:#22365A;color:#C9D6EE;border-radius:5px;padding:1px 6px}
+#refBar button{border:1px solid var(--rvLar);background:var(--rvLarT);color:#E7EDF8;border-radius:7px;padding:3px 10px;font:inherit;cursor:pointer}
 .rvPr.e1>.rvOlho{grid-column:2;width:20px}.rvPr.e1>.rvSg{grid-column:3;margin-left:2px}.rvPr.e1>.rvCorB{grid-column:4}.rvPr.e1>.mid{grid-column:5}
 #camList .rvPr.e1>.acts,#modList .rvPr.e1>.acts{position:absolute;top:7px;right:8px;margin:0}
 .rvPr.e1>.acts .rvIb{width:24px;height:22px}
@@ -3333,7 +3337,7 @@ function _anColetar(){
   // Pranchas vindas do CDE são recarregadas por download (cde_documento_id),
   // sem depender do usuário re-selecionar um arquivo local. As demais seguem
   // pelo casamento de hash de sempre.
-  const pranchas=LAYERS.map((L,i)=>({
+  const pranchas=LAYERS.map((L,i)=>_ehRef(L) ? _anRefMeta(L,i) : ({
     prancha_id:L.prancha.id, arquivo_nome:L.prancha.arquivo_nome||L.nome,
     arquivo_hash:L.prancha.arquivo_hash||L.prancha._hash, ordem:i,
     origem: L.prancha.cde_documento_id ? 'cde' : 'local',
@@ -3447,13 +3451,14 @@ async function _anRestaurar3D(an){
 // arquivo local. Compatível com análises salvas ANTES desta correção: sem
 // os campos novos, tudo cai no caminho local de sempre (hash).
 function _metaEhCde(m){ return m && m.origem==='cde' && !!m.cde_documento_id; }
+function _metaEhRef(m){ return !!(m && m.origem==='ref' && m.cde_documento_id && m.cde_revisao_id); }   // item 256
 // Item 202: PDFs do computador já abertos nesta sessão ficam guardados (pelo hash): trocar de análise e
 // voltar não pede o arquivo de novo. Só some ao recarregar a página. 8 no máximo (os mais recentes).
 const _PDF_LOCAL=new Map();
 function _pdfLocalGuardar(hash,file,doc,page){ if(!hash||!doc||!page) return; _PDF_LOCAL.delete(hash); _PDF_LOCAL.set(hash,{file,doc,page});
   while(_PDF_LOCAL.size>8) _PDF_LOCAL.delete(_PDF_LOCAL.keys().next().value); }
 function _pdfLocalObj(){ const o={}; _PDF_LOCAL.forEach((v,k)=>{ o[k]=v; }); return o; }
-function _pdfLocalFaltam(an){ return (an.pranchas||[]).filter(m=>!_metaEhCde(m) && !_PDF_LOCAL.has(m.arquivo_hash)); }
+function _pdfLocalFaltam(an){ return (an.pranchas||[]).filter(m=>!_metaEhCde(m) && !_metaEhRef(m) && !_PDF_LOCAL.has(m.arquivo_hash)); }
 function abrirAnaliseSel(){
   const id=$('selAnalise').value; if(!id){ alert('Escolha uma análise salva.'); return; }
   const an=ANALISES.find(a=>a.id===id); if(!an) return;
@@ -3476,7 +3481,8 @@ function abrirAnaliseSel(){
 // acabou de selecionar (objeto vazio se a análise for 100% do CDE).
 async function restaurarAnalise(an, localFilesByHash, trocar){
   localFilesByHash = localFilesByHash || {};
-  const metas=(an.pranchas||[]).slice().sort((a,b)=>(a.ordem||0)-(b.ordem||0));
+  const todas=(an.pranchas||[]).slice().sort((a,b)=>(a.ordem||0)-(b.ordem||0));
+  const refs=todas.filter(_metaEhRef), metas=todas.filter(m=>!_metaEhRef(m));   // item 256: revisões de referência entram no fim
   const faltando=[];
   let baseFeita=false;
   // Troca entre análises (item 109a): só pranchas do CDE → o que é comum fica aberto.
@@ -3518,6 +3524,11 @@ async function restaurarAnalise(an, localFilesByHash, trocar){
     }catch(e){ faltando.push(m.arquivo_nome||'(sem nome)'); console.warn('restaurarAnalise local:',(e&&e.message)||e); }
   }
   _CDE_PRE.clear();
+  for(const m of refs){
+    try{ await revRefAbrir(m.cde_documento_id, m.cde_revisao_id, m.cmp?'cmp':'so', { geo:m.cmp?null:m.geo, op:m.op, vis:m.vis, cor:m.cor, quieto:true }); baseFeita=true; }
+    catch(e){ faltando.push((m.arquivo_nome||'(CDE)')+' (revisão de referência)'); console.warn('restaurarAnalise ref:',(e&&e.message)||e); }
+  }
+  { const r0=refs.find(m=>(m.ordem||0)===0), k=r0?LAYERS.findIndex(L=>_ehRef(L)&&L.prancha._refRev===r0.cde_revisao_id):-1; if(k>0){ try{ rvTornarBase(k); }catch(_){} } }
   if(!baseFeita && !(an.modelos||[]).length){ const t='Não foi possível montar nenhuma prancha desta análise'+(APP_PJ?' (os arquivos estão fora do seu acesso no CDE).':'.'); if(APP_PJ) rvAlerta(t); else alert(t); return; }
   if(baseFeita) renderCamadas();
   if(baseFeita && LAYERS[0]){
@@ -3753,6 +3764,7 @@ async function abrirDoCDE(cdeDocId, cdeRevId, overlay){
     await carregarEstadoCamada(L);
     LAYERS.push(L);
     renderCamadas(); F.valido=false; render();
+    try{ renderPins(); renderListaApts(); }catch(_){}   // pins da camada aparecem já (base de referência não tem pins próprios)
   }else{
     LAYERS=[L]; setBaseShims();
     F.valido=false;
@@ -3791,6 +3803,7 @@ function atualizarCardBase(hash){
 
 // ── Camadas: estado persistido em camadas_estado_auria ──────────────────────
 async function carregarEstadoCamada(L){
+  if(_ehRef(L)){ L._leg=null; return; }   // item 256
   let legado=null;
   try{
     const { data }=await sb.from('camadas_estado_auria').select('*')
@@ -3827,8 +3840,12 @@ function _geoSa(g){ return !!g && [g.x,g.y,g.s,g.r].every(isFinite) && g.s>=0.15
 function _geoPor(L,g,origem,via){ L.offset={ x:g.x, y:g.y }; L.scale=g.s; L.rot=g.r; L._geo=origem; L._geoVia=via||null; }
 async function carregarGeoCamada(L, manter){
   let legado=L._leg||null; if(legado && !legado.x && !legado.y && legado.s===1 && !legado.r) legado=null;
-  const B=LAYERS[0], emp=EMP&&EMP.id, pid=L.prancha&&L.prancha.id, bid=B&&B.prancha&&B.prancha.id;
-  L._geoBase=bid||null; L._geoFolha=false;
+  // item 256: base de REFERÊNCIA usa os pares da prancha do mesmo documento (mesma folha); referência como camada fica onde está
+  const B=LAYERS[0], emp=EMP&&EMP.id, pid=L.prancha&&L.prancha.id, bid=B&&B.prancha&&(B.prancha._ref?B.prancha._refPid:B.prancha.id);
+  L._geoBase=(B&&B.prancha&&B.prancha.id)||null; L._geoFolha=false;
+  if(_ehRef(L)) return;
+  if(_ehRef(B) && B.prancha._refDoc===L.prancha.cde_documento_id){ _geoPor(L,{x:0,y:0,s:1,r:0},'par'); return; }
+  if(_ehRef(B)) legado=null;   // posição antiga por prancha é de outra base
   const semPar=()=>{ if(manter){ L._geo='herdado'; L._geoVia=null; } else if(legado) _geoPor(L,legado,'herdado'); else _geoPor(L,{x:0,y:0,s:1,r:0},'novo'); };
   if(!emp||!pid||!bid||bid===pid||!B.page||!L.page) return semPar();
   const b=pageWH(B.page), l=pageWH(L.page), G=d=>({ x:+d.offset_x||0, y:+d.offset_y||0, s:+d.scale||1, r:+d.rotation||0 });
@@ -4068,6 +4085,7 @@ function _encPodeAqui(){ return !APP_RO && !EMBED && typeof Worker!=='undefined'
 // recusa/erro do encaixe pedido pela pessoa: dentro da janela Posição e escala se ela estiver aberta nesta camada; senão aviso
 function _encFalha(L,t){ const w=$('winPos'); if(w&&w.classList.contains('on')&&camAtual()===L){ ALIGN.encMsg=t; pzRender(); } else rvAlerta('Encaixe automático: '+t); }
 async function encAgendar(L,forcar){
+  if(_ehRef(L)||_ehRef(LAYERS[0])) return;   // item 256
   const B=LAYERS[0], emp=EMP&&EMP.id, pid=L&&L.prancha&&L.prancha.id, bid=B&&B.prancha&&B.prancha.id;
   if(!emp||!pid||!bid||pid===bid||!B.page||!L.page) return;
   const key=bid+'|'+pid; if(_encPar.get(key)==='rodando') return; if(!forcar && (_encPar.has(key) || !_encPodeAqui())) return;
@@ -4108,6 +4126,7 @@ async function encAgendar(L,forcar){
 // no par com a base atual. geo==='par' não toca na posição antiga por prancha (App Obra).
 function salvarEstadoCamada(L, geo){
   if(APP_RO) return;   // consulta: mexer no olho/opacidade vale só nesta tela
+  if(_ehRef(L)) return; if(geo && _ehRef(LAYERS[0])) geo=false;   // item 256: referência não grava; par com base de referência também não
   const emp=EMP&&EMP.id, pid=L.prancha&&L.prancha.id; if(!emp||!pid) return;
   if(geo){
     const B=LAYERS[0], bid=B&&B.prancha&&B.prancha.id;
@@ -4613,14 +4632,14 @@ async function render(){
       const vp = L.page.getViewport({ scale:s });
       // Sem cor → rasteriza com FUNDO BRANCO (para o 'multiply' apagar o branco).
       // Com cor → fundo transparente (as linhas serão tingidas).
-      const bg = L.cor ? 'rgba(0,0,0,0)' : '#FFFFFF';
+      const _cL=_corL(L), bg = _cL ? 'rgba(0,0,0,0)' : '#FFFFFF';
       lctx.setTransform(1,0,0,1,0,0);
       lctx.clearRect(0,0,lay.width,lay.height);
       lctx.save();
       if(_vG()){ lctx.translate(-panX*rScale,-panY*rScale); _vCtx(lctx,bw*zoom*rScale,bh*zoom*rScale); lctx.translate(L.offset.x*bw*zoom*rScale,L.offset.y*bh*zoom*rScale); }   // item 199
       else lctx.translate(sx,sy);
       if(L.rot){ const cx=vp.width/2, cy=vp.height/2; lctx.translate(cx,cy); lctx.rotate(L.rot*Math.PI/180); lctx.translate(-cx,-cy); }
-      const fimHach=L.cor?auHachuraLeve(lctx,s):null;
+      const fimHach=_cL?auHachuraLeve(lctx,s):null;
       try{
         await L.page.render({ canvasContext:lctx, viewport:vp, background:bg }).promise;
       }catch(le){ console.warn('camada:',le.message||le); }
@@ -4629,7 +4648,7 @@ async function render(){
       if(bg!=='#FFFFFF'){                                 // VISUALIZAÇÃO por cor: tinge as linhas
         lctx.setTransform(1,0,0,1,0,0);
         lctx.globalCompositeOperation='source-in';
-        lctx.fillStyle=L.cor; lctx.fillRect(0,0,lay.width,lay.height);
+        lctx.fillStyle=_cL; lctx.fillRect(0,0,lay.width,lay.height);
         lctx.globalCompositeOperation='source-over';
       }
       { const pc=document.createElement('canvas'); pc.width=pw; pc.height=ph; pc.getContext('2d').drawImage(lay,0,0,pw,ph); prevs.push({L,pc}); }
@@ -5167,6 +5186,109 @@ function pinTrocarPrancha(i, pid){ const a=APT_EDIT; if(!a||!a.pontos_json||!a.p
 // Mesma transformação do render (fórmula da camada em render()): largura da
 // camada = L.scale×largura da base; deslocamento = offset×(largura,altura) da
 // base; rotação em torno do centro da camada.
+// ── Item 256: revisão anterior/outra revisão como camada de REFERÊNCIA ─────────────────────
+// Não é registrada no banco: pranchas_auria é UMA por documento (os apontamentos são do ARQUIVO
+// e valem para todas as revisões); abrir a revisão velha como prancha regravaria o registro com
+// o arquivo dela. id 'ref-<revisão>': nunca vira foco e não grava estado, medida, pin nem par
+// de alinhamento. Modo 'cmp' = por cima da vigente, cores de comparação do CDE (multiply).
+const REF_CMP_ANT='#E74C3C', REF_CMP_ATU='#2563EB';
+function _ehRef(L){ return !!(L && L.prancha && L.prancha._ref); }
+function _corL(L){ return (L && (L._cmp || L.cor)) || null; }
+function _focoEhRef(){ return LAYERS.length>0 && _ehRef(LAYERS[FOCO_LI]||LAYERS[0]); }
+function _refAviso(){ rvAviso('Revisão de referência: só consulta. Os apontamentos e marcações vão na revisão vigente — abra-a para apontar.'); }
+function _refVig(docId){ return LAYERS.find(M=>!_ehRef(M)&&M.prancha&&M.prancha.cde_documento_id===docId)||null; }
+async function revRefAbrir(docId, revId, modo, opt){
+  opt=opt||{}; if(!EMP) return null;
+  if(LAYERS.some(L=>_ehRef(L)&&L.prancha._refRev===revId)){ rvAviso('Essa revisão já está aberta.'); return null; }
+  let Vg=_refVig(docId); if(modo==='cmp' && !Vg) modo='so';
+  const dh=$('dropHint'); if(dh && !LAYERS.length) dh.innerHTML='<div>Abrindo revisão…</div>';
+  const { doc, rev, arq, pdf }=await _cdePreparar(docId, revId);
+  const { buf }=await pdf;
+  const pdoc=await pdfjsLib.getDocument({data:buf.slice(0)}).promise, page=await pdoc.getPage(1);
+  const [ , , w, h ]=page.view;
+  const pr={ id:'ref-'+rev.id, _ref:true, _refDoc:docId, _refRev:rev.id, _cde_revisao_id:rev.id, _arqId:arq.id||null, _nova:false,
+    codigo:doc.codigo+(rev.revisao?' · '+rev.revisao:''), disciplina:doc.disciplina||null, arquivo_nome:arq.nome,
+    width_pts:w, height_pts:h, n_pages:pdoc.numPages, giro:((((+arq.rotacao||0)%360)+360)%360) };
+  try{ const q=await sb.from('pranchas_auria').select('id').eq('empreendimento_id',EMP.id).eq('cde_documento_id',docId).maybeSingle(); pr._refPid=(q.data&&q.data.id)||null; }catch(_){}   // só leitura: pares de alinhamento da mesma folha
+  const L={ prancha:pr, doc:pdoc, page, pageNum:1, offset:{x:0,y:0}, scale:1, rot:0, opacity:1, cor:null, visible:true, nome:arq.nome };
+  if(modo==='cmp'){
+    const k=LAYERS.findIndex(M=>_ehRef(M)&&M._refCmpDe===docId); if(k>0) LAYERS.splice(k,1);   // uma comparação por prancha: a anterior sai
+    Vg=_refVig(docId);
+    L.offset={ x:Vg.offset.x, y:Vg.offset.y }; L.scale=Vg.scale; L.rot=Vg.rot;
+    L._cmp=REF_CMP_ANT; L._refCmpDe=docId; Vg._cmp=REF_CMP_ATU; Vg.visible=true;
+    const a=pageWH(Vg.page), b=pageWH(page);
+    if(Math.abs(a.w/a.h-b.w/b.h)>0.01) rvAviso('A folha da '+(rev.revisao||'revisão')+' tem outro formato: alinhe em ⋮ › Posição e escala.');
+  }
+  if(opt.geo){ L.offset={ x:+opt.geo.x||0, y:+opt.geo.y||0 }; L.scale=+opt.geo.s||1; L.rot=+opt.geo.r||0; }
+  if(!LAYERS.length){
+    if(opt.op!=null) L.opacity=+opt.op; if(opt.vis===false) L.visible=false; if(opt.cor) L.cor=opt.cor;
+    LAYERS=[L]; setBaseShims(); FOCO_LI=0; F.valido=false;
+    $('pageLbl').textContent='1 / '+pdoc.numPages; mobPrancha(); fitPage();
+    if(dh) dh.style.display='none'; $('btnAddCam').disabled=false;
+    TRENA={ m_por_pt:null, cotas:[], areas:[] };
+    renderPins(); renderListaApts(); try{ renderDrawings(); renderCotaPanel(); }catch(_){}
+  }else{
+    if(modo!=='cmp') L.opacity=0.7;
+    if(opt.op!=null) L.opacity=+opt.op; if(opt.vis===false) L.visible=false; if(opt.cor) L.cor=opt.cor;
+    LAYERS.push(L);
+  }
+  renderCamadas(); F.valido=false; render(); try{ rvLayoutPintar(); rvNavRender(); }catch(_){}
+  if(modo==='so' && LAYERS.length>1 && !opt.geo && !opt.quieto) rvAviso((rev.revisao||'Revisão')+' aberta como referência. Se precisar, alinhe em ⋮ › Posição e escala.');
+  return L;
+}
+async function revRefAbrirUI(docId, revId, modo){
+  if(RV_AN_ABRINDO){ rvAviso('Aguarde: a análise ainda está abrindo.'); return; }
+  try{ await revRefAbrir(docId, revId, modo); }catch(e){ rvAlerta('Não foi possível abrir a revisão: '+((e&&e.message)||e)); }
+}
+function refCores(L, on){
+  const Vg=L&&_refVig(L._refCmpDe); if(!Vg) return;
+  if(on){ L._cmp=REF_CMP_ANT; Vg._cmp=REF_CMP_ATU; } else { delete L._cmp; delete Vg._cmp; }
+  renderCamadas(); F.valido=false; render();
+}
+// Submenu "Outras revisões": revisões do documento com PDF (as regras de acesso do CDE valem).
+async function rvRevMenu(docId, anc){
+  let revs=[]; const pdf=new Set();
+  try{
+    const r=await sb.from('cde_revisao_auria').select('id,revisao,status,recebido_em').eq('documento_id',docId).order('recebido_em',{ascending:false});
+    revs=r.data||[];
+    if(revs.length){ const a=await sb.from('cde_arquivo_auria').select('revisao_id,extensao,removido_em').in('revisao_id',revs.map(x=>x.id));
+      (a.data||[]).forEach(x=>{ if(!x.removido_em && String(x.extensao||'').toLowerCase()==='pdf') pdf.add(x.revisao_id); }); }
+  }catch(e){ console.warn('revisões do documento:',e); }
+  const Lv=_refVig(docId), aberta=Lv&&Lv.prancha._cde_revisao_id, vigTxt=Lv?null:(RV_REV[docId]||null);
+  const outras=revs.filter(x=>pdf.has(x.id) && x.id!==aberta && (vigTxt==null || x.revisao!==vigTxt));
+  const dt=x=>x.recebido_em?new Date(x.recebido_em).toLocaleDateString('pt-BR'):'';
+  const ja=id=>LAYERS.some(L=>_ehRef(L)&&L.prancha._refRev===id);
+  const ops=[];
+  if(!outras.length) ops.push({ic:'·', t:'Nenhuma outra revisão com PDF', dis:1, f:()=>{}});
+  else{
+    if(Lv){
+      ops.push({ic:'', t:'Comparar com a '+esc(_rvCodRev(Lv.prancha.codigo||'').rev||'aberta'), dis:1, f:()=>{}});
+      outras.forEach(x=>ops.push({ic:'⇄', t:esc(x.revisao||'?')+' · por cima, em cores', nt:x.status||'', tt:'recebida '+dt(x), dis:ja(x.id), f:()=>revRefAbrirUI(docId,x.id,'cmp')}));
+      ops.push({sep:1});
+    }
+    ops.push({ic:'', t:'Abrir sozinha', dis:1, f:()=>{}});
+    outras.forEach(x=>ops.push({ic:'⧉', t:esc(x.revisao||'?'), nt:(x.status||'')+(dt(x)?' · '+dt(x):''), dis:ja(x.id), f:()=>revRefAbrirUI(docId,x.id,'so')}));
+  }
+  rvMenu({currentTarget:anc}, ops);
+}
+function _anRefMeta(L,i){ return { origem:'ref', ordem:i, prancha_id:null, cde_documento_id:L.prancha._refDoc, cde_revisao_id:L.prancha._refRev,
+  arquivo_nome:L.prancha.arquivo_nome||L.nome, cmp:!!L._refCmpDe, geo:{ x:L.offset.x, y:L.offset.y, s:L.scale, r:L.rot }, op:L.opacity, vis:L.visible!==false, cor:L.cor||null }; }
+// Barra quando só há revisão de referência aberta (consulta).
+function _refBarPintar(){
+  const st=$('stage'); if(!st) return; let b=$('refBar');
+  if(!(LAYERS.length && LAYERS.every(_ehRef))){ if(b) b.remove(); return; }
+  const L=LAYERS[0], rv=_rvCodRev(L.prancha.codigo||'').rev, vig=RV_REV[L.prancha._refDoc]||'';
+  if(!b){ b=document.createElement('div'); b.id='refBar'; st.appendChild(b); }
+  b.innerHTML=`<span class="rv">${esc(rv||'REF')}</span><span>Revisão de referência: só consulta${vig&&vig!==rv?'. A vigente é a <b>'+esc(vig)+'</b>':''}.</span><button onclick="refAbrirVigente()">Abrir a vigente</button>`;
+}
+function refAbrirVigente(){ const L=LAYERS.find(_ehRef); if(!L) return; const b=document.querySelector('#refBar button'); if(b){ b.disabled=true; b.textContent='Abrindo…'; } rvAbrir2d(L.prancha._refDoc,'camada'); }
+// Apontamento é do ARQUIVO: abre a revisão em que nasceu só se ela ainda é a mais recente
+// (análise de revisão recebida); senão, a que o App abre normalmente (vigente).
+async function _aptRevAbrir(docId, revId){
+  if(!revId) return null;
+  try{ const r=await sb.from('cde_revisao_auria').select('id').eq('documento_id',docId).neq('status','DEVOLVIDO').order('recebido_em',{ascending:false}).limit(1).maybeSingle();
+    return (r.data && r.data.id===revId) ? revId : null; }catch(_){ return null; }
+}
 function _layerDaPrancha(pid){ return pid ? (LAYERS.find(L=>L&&L.prancha&&L.prancha.id===pid)||null) : null; }
 function _camGeo(L){
   const B=LAYERS[0]; if(!L||!B||!L.page||!B.page) return null;
@@ -5346,6 +5468,7 @@ function toggleVerPins(){
 function ativarApontar(lado){
   if(APP_RO && !pjPodeCriar(F3D_MODO && lado!=='2d' ? 'bim' : '2d')){ roAviso(); return; }
   if(F3D_MODO && lado!=='2d'){ f3dApontarToggle(); return; }
+  if(!APONTAR && _focoEhRef()){ _refAviso(); return; }   // item 256
   APONTAR=!APONTAR;
   if(!APONTAR){ PJ_NOTA=false; DIARIO_PEND=null; }
   else _pinsLigar();
@@ -6030,7 +6153,7 @@ function _medPid(){ const L=LAYERS[FOCO_LI]||LAYERS[0]; return (L&&L.prancha&&L.
 function _medVisivel(m){ const pid=m.pid||(PRANCHA&&PRANCHA.id); return !!LAYERS.find(L=>L&&L.prancha&&L.prancha.id===pid&&L.visible!==false); }
 async function carregarTrena(){
   TRENA={ m_por_pt:null, cotas:[], areas:[] };
-  if(!(EMP&&PRANCHA)) return;
+  if(!(EMP&&PRANCHA)||PRANCHA._ref) return;   // item 256: referência mede só na tela
   try{
     const { data }=await sb.from('camadas_estado_auria').select('trena_json')
       .eq('empreendimento_id',EMP.id).eq('prancha_id',PRANCHA.id).maybeSingle();
@@ -6052,7 +6175,7 @@ function _trenaRotulo(){ if(!TRENA.m_por_pt) return null; if(_trenaNPg()<=1) ret
 function _trenaHerdada(){ return !!(TRENA.m_por_pt && TRENA._her && _trenaNPg()>1); }
 let _saveTrenaTimer=null;
 function salvarTrena(){
-  if(!(EMP&&PRANCHA)) return;
+  if(!(EMP&&PRANCHA)||PRANCHA._ref) return;
   if(APP_RO) return;   // consulta (visualizador/gestão): calibrar e medir valem só nesta tela
   clearTimeout(_saveTrenaTimer);
   _saveTrenaTimer=setTimeout(async()=>{
@@ -6536,15 +6659,15 @@ async function capturarRegiaoPdf(rect){
     const sc=L.scale*(bw/lw)*k;
     const sx=(L.offset.x*bw - x0)*k, sy=(L.offset.y*bh - y0)*k;
     const vp=L.page.getViewport({ scale:sc });
-    const bg=L.cor ? 'rgba(0,0,0,0)' : '#FFFFFF';
+    const _cL=_corL(L), bg=_cL ? 'rgba(0,0,0,0)' : '#FFFFFF';
     lctx.setTransform(1,0,0,1,0,0); lctx.clearRect(0,0,W,H);
     lctx.save(); if(_vG()){ lctx.translate(-x0*k,-y0*k); _vCtx(lctx,bw*k,bh*k); lctx.translate(L.offset.x*bw*k,L.offset.y*bh*k); } else lctx.translate(sx,sy);
     if(L.rot){ const cx=vp.width/2, cy=vp.height/2; lctx.translate(cx,cy); lctx.rotate(L.rot*Math.PI/180); lctx.translate(-cx,-cy); }
-    const fimHach=L.cor?auHachuraLeve(lctx,sc):null;
+    const fimHach=_cL?auHachuraLeve(lctx,sc):null;
     try{ await L.page.render({ canvasContext:lctx, viewport:vp, background:bg }).promise; }catch(le){ console.warn('camada (região):', le.message||le); }
     if(fimHach) fimHach();
     lctx.restore();
-    if(L.cor){ lctx.setTransform(1,0,0,1,0,0); lctx.globalCompositeOperation='source-in'; lctx.fillStyle=L.cor; lctx.fillRect(0,0,W,H); lctx.globalCompositeOperation='source-over'; }
+    if(_cL){ lctx.setTransform(1,0,0,1,0,0); lctx.globalCompositeOperation='source-in'; lctx.fillStyle=_cL; lctx.fillRect(0,0,W,H); lctx.globalCompositeOperation='source-over'; }
     octx.globalCompositeOperation='multiply'; octx.globalAlpha=Math.max(0,Math.min(1,L.opacity));
     octx.drawImage(lay,0,0); octx.globalAlpha=1; octx.globalCompositeOperation='source-over';
   }
@@ -11934,17 +12057,18 @@ function proximoId(disc){
 // ── Foco: prancha/disciplina ativa para novos apontamentos ──────────────────
 let FOCO_LI=0;   // índice da camada ativa em LAYERS
 function discAtiva(){ const L=LAYERS[FOCO_LI]||LAYERS[0]; return L ? (L.prancha.disciplina||deduzDisc(L.nome)||'') : ''; }
-function setFoco(v){ FOCO_LI=Math.max(0,Math.min(LAYERS.length-1,+v||0)); updateFoco(); }
+function setFoco(v){ const i=Math.max(0,Math.min(LAYERS.length-1,+v||0)); if(_ehRef(LAYERS[i])){ _refAviso(); updateFoco(); return; } FOCO_LI=i; updateFoco(); }
 function updateFoco(){
   const sel=$('selFoco'); if(!sel) return;
   $('focoLbl').style.display = LAYERS.length ? '' : 'none';   // rótulo só junto do seletor
   if(!LAYERS.length){ sel.style.display='none'; return; }
   if(FOCO_LI>=LAYERS.length) FOCO_LI=0;
+  if(_ehRef(LAYERS[FOCO_LI])){ const k=LAYERS.findIndex(L=>!_ehRef(L)); if(k>=0) FOCO_LI=k; }   // item 256
   sel.style.display='';
   sel.innerHTML=LAYERS.map((L,i)=>{ const d=(L.prancha.disciplina||deduzDisc(L.nome)||'Sem disciplina');
     const cod=(L.prancha.codigo||L.nome||L.prancha.arquivo_nome||'');   // disciplina + código/numeração da prancha
     const curto=(typeof VZ!=='undefined'&&VZ.tb==='icone'&&cod) ? (cod.split(' · ')[0].split('-').pop()+(cod.indexOf(' · ')>0?' · '+cod.split(' · ').slice(1).join(' · '):'')) : cod;   // item 114
-    return `<option value="${i}"${i===FOCO_LI?' selected':''} title="${esc(cod)}">${esc(d)}${curto?' · '+esc(curto):''}${i===0?' (base)':''}</option>`; }).join('');
+    return `<option value="${i}"${i===FOCO_LI?' selected':''}${_ehRef(L)?' disabled':''} title="${esc(cod)}">${esc(d)}${curto?' · '+esc(curto):''}${i===0?' (base)':''}${_ehRef(L)?' (referência)':''}</option>`; }).join('');
   const Lf=LAYERS[FOCO_LI]; sel.title='Prancha em foco: '+((Lf&&(Lf.prancha.codigo||Lf.nome))||'')+' — novos apontamentos herdam a disciplina dela';
   updateIaPranchaSel(); try{ _focoSelAtualiza(); }catch(_){}
   if(BIM_ON) bimEnsure();   // 3D acompanha a disciplina/prancha em foco
@@ -11973,7 +12097,7 @@ function locaisDoEmp(){
   return [...new Set(out)];
 }
 
-function novoApontamento(nx,ny){ _pinsLigar();
+function novoApontamento(nx,ny){ if(_focoEhRef()){ _refAviso(); return; } _pinsLigar();
   if(APP_RO && !pjPodeCriar('2d')){ roAviso(); return; }
   // O apontamento pertence à prancha em FOCO (a que o usuário está analisando),
   // NÃO à base. Ao federar (ex.: Estrutura base + Instalações por cima), apontar
@@ -13369,7 +13493,7 @@ async function clicarAptLista(i){
       const { data:pr } = await sb.from('pranchas_auria')
         .select('cde_documento_id').eq('id',a.prancha_id).maybeSingle();
       if(pr && pr.cde_documento_id){
-        await abrirDoCDE(pr.cde_documento_id, a.cde_revisao_id||null, false);
+        await abrirDoCDE(pr.cde_documento_id, await _aptRevAbrir(pr.cde_documento_id, a.cde_revisao_id), false);
       }
     }catch(e){ console.warn('abrir prancha do apontamento:', e.message||e); }
   }
@@ -13403,7 +13527,7 @@ async function irParaApt(i){
     try{
       const { data:pr } = await sb.from('pranchas_auria')
         .select('cde_documento_id').eq('id',a.prancha_id).maybeSingle();
-      if(pr && pr.cde_documento_id){ await abrirDoCDE(pr.cde_documento_id, a.cde_revisao_id||null, false); }
+      if(pr && pr.cde_documento_id){ await abrirDoCDE(pr.cde_documento_id, await _aptRevAbrir(pr.cde_documento_id, a.cde_revisao_id), false); }
     }catch(e){ console.warn('irParaApt prancha:', e.message||e); }
   }
   if(PRANCHA&&a.prancha_id===PRANCHA.id&&(a.pontos_json||[]).length&&V.page){
@@ -14814,6 +14938,7 @@ async function rvItMenu(ev, t, id){
       if(!dupla && a) ops.push({ic:'◫', t:'Abrir lado a lado', f:conf(()=>{ RV_JAN=1; return rvAplicar(a,arq); })});
     }
   }
+  if(t==='2d') ops.push({sep:1},{ic:'⟲', t:'Outras revisões', sm:1, f:()=>rvRevMenu(id, anc)});   // item 256
   ops.push(...await _rvCdeOps(doc, rev, rtx, anc));
   if(ops[0]&&ops[0].sep) ops.shift();
   if(!anc.isConnected) anc=_rvItBt(id);   // a lista pode ter sido redesenhada durante a consulta
@@ -14836,9 +14961,9 @@ let RV_AN_ABRINDO=null;   // id da análise em abertura: trava troca e salvar at
 let RV_AN_PROX=null;      // clique feito durante a abertura (outra aba ou ＋): executa assim que terminar
 const rvAnSigMods=l=>(l||[]).map(m=>(m.documento_id||m.arquivo_id)+(m.cor||'')+(m.estudo_id||'')).sort().join(',');   // ordem de carga não é mudança
 function rvAnSigCur(){ const c=_anColetar();
-  return c.pranchas.map(p=>(p.cde_documento_id||p.arquivo_hash||p.prancha_id)+(p.cor||'')).join(',')+'|'+rvAnSigMods(c.modelos)+'|'+rvVerifSig(c.vista.verif)+'|'+pr3dSig(c.vista.pr3d); }
+  return c.pranchas.map(p=>(p.origem==='ref'?'ref:'+p.cde_revisao_id:(p.cde_documento_id||p.arquivo_hash||p.prancha_id))+(p.cor||'')).join(',')+'|'+rvAnSigMods(c.modelos)+'|'+rvVerifSig(c.vista.verif)+'|'+pr3dSig(c.vista.pr3d); }
 function rvAnSigDe(an){
-  return (an.pranchas||[]).slice().sort((a,b)=>(a.ordem||0)-(b.ordem||0)).map(p=>(p.cde_documento_id||p.arquivo_hash||p.prancha_id)+(p.cor||'')).join(',')+'|'+rvAnSigMods(an.modelos)+'|'+rvAnSigVerifDe(an)+'|'+pr3dSig(an.vista&&an.vista.pr3d); }
+  return (an.pranchas||[]).slice().sort((a,b)=>(a.ordem||0)-(b.ordem||0)).map(p=>(p.origem==='ref'?'ref:'+p.cde_revisao_id:(p.cde_documento_id||p.arquivo_hash||p.prancha_id))+(p.cor||'')).join(',')+'|'+rvAnSigMods(an.modelos)+'|'+rvAnSigVerifDe(an)+'|'+pr3dSig(an.vista&&an.vista.pr3d); }
 // Análise salva antes do item 117 (sem verif): a configuração atual não a deixa "alterada".
 function rvAnSigVerifDe(an){ const cur=rvVerifColetar(), sv=an.vista&&an.vista.verif; return sv ? rvVerifSig(sv, cur) : rvVerifSig(cur); }
 function rvAnSujo(){
@@ -14982,7 +15107,7 @@ async function rvAnAbrir(id, semPerguntar){
   anFotoSair(); RV_AN_ABRINDO=id; rvAnRender();   // a aba clicada ativa na hora; Salvar fica travado até terminar
   const t0=performance.now();
   try{
-    const soCde=!(an.pranchas||[]).some(m=>!_metaEhCde(m));
+    const soCde=!(an.pranchas||[]).some(m=>!_metaEhCde(m)&&!_metaEhRef(m));
     if(soCde) await rvAnPrepTroca(an); else await rvAnLimpar();   // só CDE: troca só a diferença (item 109)
     ANALISE_ATUAL=null;   // se falhar no meio, a tela vira rascunho e não a análise anterior
     if(!APP_PJ && !soCde && _pdfLocalFaltam(an).length){ $('selAnalise').value=id; abrirAnaliseSel(); return; }   // PDFs locais que ainda não foram abertos nesta sessão: pede só esses
@@ -15085,7 +15210,7 @@ function rvAnTitulo(a){ return rvAnNomeTela(a)+' · '+_anResumo(a)+(rvAnMinha(a)
 async function rvAnAlcance(an){
   const itens=[...(an.pranchas||[]).filter(_metaEhCde).map(m=>({doc:m.cde_documento_id,nome:m.arquivo_nome})),
                ...(an.modelos||[]).filter(m=>m.documento_id).map(m=>({doc:m.documento_id,nome:m.codigo}))];
-  const locais=(an.pranchas||[]).filter(m=>!_metaEhCde(m)).map(m=>m.arquivo_nome||'PDF local'), ids=[...new Set(itens.map(i=>i.doc))];
+  const locais=(an.pranchas||[]).filter(m=>!_metaEhCde(m)&&!_metaEhRef(m)).map(m=>m.arquivo_nome||'PDF local'), ids=[...new Set(itens.map(i=>i.doc))];
   if(!ids.length) return { itens:[], locais };
   const [revs,vig]=await Promise.all([
     sb.from('cde_revisao_auria').select('id,documento_id,status,recebido_em').in('documento_id',ids).neq('status','DEVOLVIDO').order('recebido_em',{ascending:false}),
@@ -15200,7 +15325,7 @@ function anCorDe(anId){ const k=AN_NA.get(anId); return k?anCorPasta(k):AN_CORES
 function anPastaDe(anId){ return AN_NA.get(anId)||'@soltas'; }
 function anUltGuardar(id){ if(!id) return; const o=_anLer('ult',{})||{}; o[anPastaDe(id)]=id; o[AN_PASTA]=id; _anGrava('ult',o); }
 // Abre sozinha só a análise que é toda do CDE (com PDF do computador o fluxo antigo pede os arquivos).
-function anSoCde(id){ const a=ANALISES.find(x=>x.id===id); return !!a && !(a.pranchas||[]).some(m=>!_metaEhCde(m)); }
+function anSoCde(id){ const a=ANALISES.find(x=>x.id===id); return !!a && !(a.pranchas||[]).some(m=>!_metaEhCde(m)&&!_metaEhRef(m)); }
 function anUltDe(k){ const l=anDaPasta(k); if(!l.length) return null; const u=(_anLer('ult',{})||{})[k]; return (u && l.some(a=>a.id===u)) ? u : l[0].id; }
 function anPastaCaminho(k){
   if(k==='@rec') return 'Recentes'; if(k==='@comp') return 'Compartilhadas comigo'; if(k==='@soltas') return 'Soltas';
@@ -15581,6 +15706,11 @@ document.addEventListener('keydown',e=>{
 // cor, ⚙ posição/escala, ✕ remover; clicar na linha põe a prancha em foco.
 function rvCamadas(){
   const el=$('camList'); if(!el) return;
+  { let mud=false; LAYERS.forEach(M=>{ if(!M._cmp) return;   // item 256: par de comparação desfeito → cores normais
+      const ok=_ehRef(M) ? !!_refVig(M._refCmpDe) : LAYERS.some(N=>_ehRef(N)&&N._cmp&&N._refCmpDe===M.prancha.cde_documento_id);
+      if(!ok){ delete M._cmp; mud=true; } }); if(mud){ F.valido=false; try{ render(); }catch(_){} } }
+  if(_ehRef(LAYERS[FOCO_LI])){ const k=LAYERS.findIndex(L=>!_ehRef(L)); if(k>=0) FOCO_LI=k; }   // foco nunca fica na referência (antes de pintar os cards)
+  try{ _refBarPintar(); }catch(_){}
   if(!LAYERS.length){ el.innerHTML=''; try{ renderAnalises(); updateFoco(); }catch(_){} return; }
   let h=`<div class="rvPrHd"><span class="lbl">Disciplinas e Pranchas</span><span class="rvLock">
     <button class="${LOCK_POS?'':'on'}" onclick="toggleLock(false)" title="Pranchas livres: dá para mover/escalar">🔓 livre</button><button class="${LOCK_POS?'on':''}" onclick="toggleLock(true)" title="Pranchas travadas: posição protegida">🔒 travada</button></span></div><div class="rvPrTb">`;
@@ -15594,8 +15724,8 @@ function rvCamadas(){
     // E1 (rodadas 11-14): estado na coluna da borda; fora só olho · barra · ✕ · ⋮ (o ⚙ foi para o ⋮);
     // a revisão vira etiqueta e o código fica só o código (R10-2). Botão direito no card não abre nada (R8-1).
     const cr=_rvCodRev(cod), base=i===0;
-    const est=base?(foco?['BASE · FOCO','f']:['BASE','b']):(foco?['FOCO','f']:['','']);
-    h+=`<div class="rvPr sg e1 oC2 ${base?'c0':''} ${foco?'f':''} ${L.visible?'':'oculta'} ${etAnt?'ant':''}" style="--cor:${L.cor||RV_COR_ORIG}" onclick="rvCamFoco(${i},event)" oncontextmenu="event.preventDefault()" title="Clique para pôr esta prancha em foco${nome?' · '+esc(nome):''}">
+    const ref=_ehRef(L), est=ref?(base?['BASE · REF','b']:['REF','b']):base?(foco?['BASE · FOCO','f']:['BASE','b']):(foco?['FOCO','f']:['','']);
+    h+=`<div class="rvPr sg e1 oC2 ${base?'c0':''} ${foco&&!ref?'f':''} ${L.visible?'':'oculta'} ${etAnt?'ant':''} ${ref?'ref':''}" style="--cor:${_corL(L)||RV_COR_ORIG}" onclick="rvCamFoco(${i},event)" oncontextmenu="event.preventDefault()" title="${ref?'Revisão de referência: só consulta (não recebe apontamento)':'Clique para pôr esta prancha em foco'}${nome?' · '+esc(nome):''}">
       <span class="est ${est[1]}">${est[0]}</span><button class="rvOlho ${L.visible?'':'off'}" onclick="event.stopPropagation();rvCamOlho(${i})" title="${L.visible?'Ocultar':'Mostrar'} esta prancha">${L.visible?'👁':'◌'}</button>${rvSgHtml(sig,cod)}<button type="button" class="rvCorB" data-cam="${i}" onclick="rvCamCorAbrir(${i},event)" title="Cor da prancha" aria-label="Escolher a cor da prancha ${esc(sig)}"><span class="bar"></span></button>
       <div class="mid"><div class="t1">${rvLadoTag('2',rvJanDe('2'))}${et?`<span class="rvPrEt ${etAnt?'ant':''}" title="${etAnt?'Etapa anterior — '+esc(rvEtapaAtual('2d',sig))+' é a atual':'Etapa '+esc(et)+(ETAPA_NOME[et]?' · '+ETAPA_NOME[et]:'')}">${esc(et)}</span>`:''}${cr.rev?`<span class="rvPrBase" title="Revisão">${esc(cr.rev)}</span>`:''}</div><span class="cod ${rec?'rec':''}" title="${esc(cod)}${rec?' · reconhecida':''}">${esc(cr.cod)}</span></div>
       ${base?'':`<div class="acts" onclick="event.stopPropagation()"><button class="rvIb del" onclick="rvCamTirar(${i},this)" title="Remover da análise">✕</button></div>`}
@@ -15667,7 +15797,11 @@ async function rvCamMenu(i, ev){
     if(!APP_RO) ops.push(LOCK_POS ? {ic:'🔓', t:'Destravar posição', f:()=>toggleLock(false)} : {ic:'⤢', t:'Posição e escala…', f:()=>abrirPosicao(i)});
     ops.push({sep:1},{ic:'⇱', t:'Tornar base', f:()=>rvTornarBase(LAYERS.indexOf(L))});
   }
-  ops.push(...await _rvCdeOps(pr.cde_documento_id, pr._cde_revisao_id, cr.rev, anc));
+  if(_ehRef(L)){   // item 256
+    if(_refVig(L._refCmpDe)) ops.unshift(L._cmp ? {ic:'◐', t:'Cores originais', f:()=>refCores(L,false)} : {ic:'◐', t:'Cores de comparação', f:()=>refCores(L,true)},{sep:1});
+    ops.push({sep:1},{ic:'⟲', t:'Trocar revisão', sm:1, f:()=>rvRevMenu(pr._refDoc, anc)});
+  } else if(pr.cde_documento_id) ops.push({sep:1},{ic:'⟲', t:'Outras revisões', sm:1, f:()=>rvRevMenu(pr.cde_documento_id, anc)});
+  ops.push(...await _rvCdeOps(pr.cde_documento_id||pr._refDoc, pr._cde_revisao_id, cr.rev, anc));
   if(ops[0]&&ops[0].sep) ops.shift();
   rvMenu({currentTarget:anc}, ops);
 }
@@ -15692,7 +15826,7 @@ function rvCamOlho(i){
   const L=LAYERS[i]; if(!L) return; camVis(i,!L.visible);
   const c=document.querySelectorAll('#camList .rvPr')[i]; if(!c){ renderCamadas(); return; }
   rvOlhoPintar(c,L.visible,' esta prancha'); renderAnalises(); }
-function rvCamFoco(i,ev){ if(ev&&ev.target.closest('button,input')) return; setFoco(i); }
+function rvCamFoco(i,ev){ if(ev&&ev.target.closest('button,input')) return; if(_ehRef(LAYERS[i])) return; setFoco(i); }
 window.addEventListener('load',()=>{
   window.renderCamadas=rvCamadas;
   rvEsqInverter();
@@ -16589,6 +16723,7 @@ addEventListener('resize',()=>{ clearTimeout(_mkPropsCabe._t); _mkPropsCabe._t=s
 addEventListener('load',()=>{ const st=$('stage'); if(st&&window.ResizeObserver) new ResizeObserver(()=>_mkPropsCabe()).observe(st); });
 function mkToggle(on){
   const era=MK_ON; MK_ON = on==null ? !MK_ON : !!on;
+  if(MK_ON && !era && _focoEhRef()){ MK_ON=false; _refAviso(); return; }   // item 256
   if(MK_ON && !era && APT_EDIT && mkAlvo()==='apt') _drawN0=(APT_EDIT.drawings_json||[]).length;   // ao sair: oferece o print do desenho
   if(!MK_ON && era && APT_EDIT && _drawN0!=null){ try{ setTimeout(_oferecerPrintDesenho,50); }catch(_){} }
   if(MK_ON){ try{ if(DRAW_TOOL) setDrawTool(DRAW_TOOL); }catch(_){} try{ if(PIN_EDIT) setPinEdit(false); }catch(_){} if(typeof COTA_MODE!=='undefined' && COTA_MODE){ try{ toggleCota(); }catch(_){} } }
