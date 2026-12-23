@@ -15204,6 +15204,7 @@ function rvTornarBase(i){
     M.offset={ x:(M.offset.x-o.x)/k, y:(M.offset.y-o.y)*a.h*b.w/(b.h*a.w*k) }; M.scale=M.scale/k; });
   N.offset={ x:0, y:0 }; N.scale=1; N.opacity=1; if(B.opacity>=1) B.opacity=0.7;
   LAYERS.splice(i,1); LAYERS.unshift(N); setBaseShims(); FOCO_LI=0; if(_gv) fitPage();   // item 199
+  LAYERS.forEach((M,k)=>{ M._papel=k?'camada':'base'; });   // item 275: a troca de análise reusa a camada guardada; sem isto a antiga base voltava sem a posição de camada
   LAYERS.forEach((L,k2)=>salvarEstadoCamada(L, k2>0?'par':false));   // item 153: cada camada tem o próprio relógio; os pares novos ficam como estão na tela
   renderCamadas(); F.valido=false; render(); try{ renderPins(); renderListaApts(); }catch(_){}
   rvNavRender();
@@ -16461,11 +16462,30 @@ function mkVisivel(m){ if(typeof MED_OCULTAS!=='undefined' && MED_OCULTAS.has(m.
 function mkPt(e){ const r=$('stage').getBoundingClientRect(); return screenToPage(e.clientX-r.left, e.clientY-r.top); }
 function mkProxNum(){ return MARCS.filter(m=>m.tipo==='balao').reduce((x,m)=>Math.max(x,m.numero||0),0)+1; }
 
+// ── Item 275: marcação presa à PRÓPRIA prancha (mesmo esquema dos pins, ref:'p') ────────────
+// No BANCO: dados.ref='p' = pontos (a, b, pts) no referencial da prancha prancha_id. Na MEMÓRIA
+// (MARCS): referencial da BASE, como a régua e a edição sempre trabalharam; m._pp guarda os
+// pontos da prancha. Converte nas bordas: ao ler (_mkIn), ao gravar (_mkDb) e quando a base ou
+// o alinhamento de alguma camada muda (_mkSync). Sem ref = legado (base da análise, como antes).
+function _mkPts(d){ return { a:d.a?Object.assign({},d.a):undefined, b:d.b?Object.assign({},d.b):undefined, pts:Array.isArray(d.pts)?d.pts.map(p=>Object.assign({},p)):undefined }; }
+function _mkConv(d,f){ const o=Object.assign({},d); if(d.a) o.a=Object.assign({},d.a,f(d.a)); if(d.b) o.b=Object.assign({},d.b,f(d.b)); if(Array.isArray(d.pts)) o.pts=d.pts.map(q=>Object.assign({},q,f(q))); return o; }
+function _mkAplica(m){ if(!m||!m._pp||!m.dados) return; const L=mkLayer(m.prancha_id); if(!L) return;
+  const B=_mkConv(m._pp, q=>_camParaBase(L,q.nx,q.ny)); if(B.a) m.dados.a=B.a; if(B.b) m.dados.b=B.b; if(B.pts) m.dados.pts=B.pts; }
+function _mkIn(r){ if(!r||!r.dados||r.dados.ref!=='p') return r; const d=Object.assign({},r.dados); delete d.ref; r.dados=d; r._pp=_mkPts(d); _mkAplica(r); return r; }
+function _mkDb(m, dados){ dados=dados||m.dados; if(!dados||typeof dados!=='object' || m.tipo==='rastro') return dados;
+  const L=mkLayer(m.prancha_id);
+  if(L){ const o=_mkConv(dados, q=>_baseParaCam(L,q.nx,q.ny)); delete o._cur; o.ref='p'; m._pp=_mkPts(o); return o; }
+  if(m._pp){ const o=Object.assign({},dados); if(m._pp.a) o.a=m._pp.a; if(m._pp.b) o.b=m._pp.b; if(m._pp.pts) o.pts=m._pp.pts; o.ref='p'; return o; }
+  return dados;
+}
+let _MK_GSIG='';
+function _mkGeoSig(){ return (LAYERS||[]).map(L=>((L&&L.prancha&&L.prancha.id)||'')+':'+(L.offset?L.offset.x+','+L.offset.y:'')+','+L.scale+','+L.rot).join('|'); }
+function _mkSync(){ const g=_mkGeoSig(); if(g===_MK_GSIG) return; _MK_GSIG=g; (MARCS||[]).forEach(_mkAplica); }
 // ── Carregar / gravar ────────────────────────────────────────────────────────
 async function mkBuscar(an){
-  if(ronConv() && RON.S.analise_id===an) return (await ronRpc('reuniao_marcas',{ p_sala:RON.sid }))||[];   // item 136: convidado lê pela sala
+  if(ronConv() && RON.S.analise_id===an){ const l=((await ronRpc('reuniao_marcas',{ p_sala:RON.sid }))||[]).map(_mkIn); _MK_GSIG=''; return l; }   // item 136: convidado lê pela sala
   const { data, error }=await sb.from('analise_marcacao_auria').select('*').eq('analise_id',an).order('criado_em');
-  if(error) throw error; return data||[];
+  if(error) throw error; _MK_GSIG=''; return (data||[]).map(_mkIn);   // força conversão no próximo desenho (camada pode abrir depois)
 }
 async function mkCarregar(){
   if(typeof MK_FIXO!=='undefined' && MK_FIXO) return;   // janela "revisão ao lado": marcações fixas, só consulta
@@ -16487,18 +16507,18 @@ async function mkGravar(m){
     (ap.drawings_json=ap.drawings_json||[]).push(mkParaDesenho(m)); mkRender(); return; }
   delete m._an; mkUndoPush({k:'add',ref:m});
   m.autor_nome=m.autor_nome||(USER&&USER.nome)||'';
-  if(!ANALISE_ATUAL || APP_GER){ m._local=true; m.id=m.id||('tmp'+(++MK_SEQ)); if(!MARCS.includes(m)) MARCS.push(m); mkRender(); return; }   // gestão: só na tela
+  if(!ANALISE_ATUAL || APP_GER){ m._local=true; m.id=m.id||('tmp'+(++MK_SEQ)); _mkDb(m); if(!MARCS.includes(m)) MARCS.push(m); mkRender(); return; }   // gestão: só na tela
   // Entra na lista NA HORA (o nº do próximo balão já conta com ela); troca pela gravada depois.
   m.id=m.id||('tmp'+(++MK_SEQ)); if(!MARCS.includes(m)) MARCS.push(m); mkRender();
   const row={ analise_id:ANALISE_ATUAL, empreendimento_id:EMP.id, prancha_id:m.prancha_id, cde_documento_id:m.cde_documento_id||null,
-              cde_revisao_id:m.cde_revisao_id||null, pg:m.pg||1, tipo:m.tipo, dados:m.dados, numero:m.numero||null, autor:USER.id, autor_nome:m.autor_nome };
+              cde_revisao_id:m.cde_revisao_id||null, pg:m.pg||1, tipo:m.tipo, dados:_mkDb(m), numero:m.numero||null, autor:USER.id, autor_nome:m.autor_nome };
   try{
     const conv=ronConv()?RON.sid:null;
     const { data, error }=conv ? await sb.rpc('reuniao_marca_salvar',{ p_sala:conv, p_id:null, p_marca:row }) : await sb.from('analise_marcacao_auria').insert(row).select('*').single();
     if(error) throw error;
     const i=MARCS.indexOf(m);
     if(i<0){ try{ if(conv) await sb.rpc('reuniao_marca_apagar',{ p_sala:conv, p_id:data.id }); else await sb.from('analise_marcacao_auria').delete().eq('id',data.id); }catch(_){} return; }   // apagada enquanto gravava
-    if(MK_SELS.delete(m.id)) MK_SELS.add(data.id); if(MK_SEL===m.id) MK_SEL=data.id; MARCS[i]=data; mkUndoTroca(m,data); ronAvisarMarcas();
+    if(MK_SELS.delete(m.id)) MK_SELS.add(data.id); if(MK_SEL===m.id) MK_SEL=data.id; _mkIn(data); MARCS[i]=data; mkUndoTroca(m,data); ronAvisarMarcas();
   }catch(e){ MARCS=MARCS.filter(x=>x!==m); rvAlerta('Não consegui gravar a marcação: '+_anErroMsg(e)); }
   mkRender();
 }
@@ -16507,8 +16527,8 @@ async function mkAtualizar(m, dados, antes){
     m.dados=dados; APT_EDIT.drawings_json[m._ad]=mkParaDesenho(m); mkRender(); return; }
   if(ronConv() && m.autor && m.autor!==USER.id){ if(antes) m.dados=antes; mkRender(); rvAviso('Só quem fez a marcação altera.'); return; }
   mkUndoPush({k:'mod',ref:m,antes:antes||m.dados});
-  m.dados=dados; mkRender(); if(m._local) return;
-  try{ const { error }=ronConv() ? await sb.rpc('reuniao_marca_salvar',{ p_sala:RON.sid, p_id:m.id, p_marca:{ dados } }) : await sb.from('analise_marcacao_auria').update({ dados, atualizado_em:new Date().toISOString() }).eq('id',m.id); if(error) throw error; ronAvisarMarcas(); }
+  m.dados=dados; const db=_mkDb(m,dados); mkRender(); if(m._local) return;
+  try{ const { error }=ronConv() ? await sb.rpc('reuniao_marca_salvar',{ p_sala:RON.sid, p_id:m.id, p_marca:{ dados:db } }) : await sb.from('analise_marcacao_auria').update({ dados:db, atualizado_em:new Date().toISOString() }).eq('id',m.id); if(error) throw error; ronAvisarMarcas(); }
   catch(e){ rvAlerta('Não consegui alterar a marcação: '+_anErroMsg(e)); }
 }
 async function mkApagar(id){
@@ -16866,7 +16886,7 @@ function mkSvgTudo(){
   if(_mkCh && _mkCh.cur) h+=mkSvg(mkNova('chamada',Object.assign({a:_mkCh.a,b:_mkCh.cur,txt:''},mkEst('chamada'))),true);
   return h;
 }
-function mkRender(){ try{ renderDrawings(); }catch(_){} mkRegua(); mkLista(); try{ renderCotaPanel(); }catch(_){} }
+function mkRender(){ try{ _mkSync(); }catch(_){} try{ renderDrawings(); }catch(_){} mkRegua(); mkLista(); try{ renderCotaPanel(); }catch(_){} }
 
 // ── Régua (borda esquerda da janela 2D) + faixa de propriedades ─────────────
 // Seções do painel por tipo (mockup app_marcacao_propriedades, seção 1)
@@ -17120,7 +17140,7 @@ function _mkImgUrl(src){ if(!src) return null; const c=MK_IMG[src]; if(c) return
 function _mkImgGrips(m,P,F){ const d=m.dados, A=P(d.a), B=P(d.b), x0=Math.min(A.x,B.x), y0=Math.min(A.y,B.y), x1=Math.max(A.x,B.x), y1=Math.max(A.y,B.y);
   return [[x0,y0,'nwse'],[x1,y0,'nesw'],[x1,y1,'nwse'],[x0,y1,'nesw']].map(([x,y,c],i)=>`<rect data-vi="${i}" x="${F(x-5)}" y="${F(y-5)}" width="10" height="10" rx="2" fill="#F28C28" stroke="#fff" stroke-width="1.5" style="cursor:${c}-resize"><title>Arraste para mudar o tamanho (mantém a proporção)</title></rect>`).join(''); }
 function _mkZ(m){ const z=m&&m.dados&&m.dados.z; return z!=null&&!isNaN(+z)?+z:0; }
-function _mkOrdenadas(){ return MARCS.filter(mkVisivel).map((m,i)=>[m,i]).sort((x,y)=>_mkZ(x[0])-_mkZ(y[0])||x[1]-y[1]).map(x=>x[0]); }
+function _mkOrdenadas(){ try{ _mkSync(); }catch(_){} return MARCS.filter(mkVisivel).map((m,i)=>[m,i]).sort((x,y)=>_mkZ(x[0])-_mkZ(y[0])||x[1]-y[1]).map(x=>x[0]); }
 function mkOrdem(id,k){
   const m=MARCS.find(x=>x.id===id); if(!m||!(mkPode()||_mkGestMinha(m))) return;
   const L=_mkOrdenadas(), i=L.indexOf(m); if(i<0) return; L.splice(i,1);
@@ -17657,7 +17677,7 @@ async function mkFilaProx(){
   // Apontamento NOVO já ganha o print automático do local (que pega as marcações); o anexo precisa do seu.
   let print=null; if(it.alvo){ try{ print=await _printDesenhos(g.map(m=>m.dados)); }catch(_){} }
   const dw=g.map(m=>({ t:'mk', mk:m.tipo, pg:m.pg||1, color:'#E74C3C', dados:JSON.parse(JSON.stringify(m.dados||{})) }));
-  const origem={ an:ANALISE_ATUAL, ids:g.map(m=>m.id), marcs:g.map(m=>({ tipo:m.tipo, dados:m.dados, numero:m.numero||null, prancha_id:m.prancha_id, cde_documento_id:m.cde_documento_id||null, cde_revisao_id:m.cde_revisao_id||null, pg:m.pg||1, autor_nome:m.autor_nome||'' })), liberar:it.liberar };
+  const origem={ an:ANALISE_ATUAL, ids:g.map(m=>m.id), marcs:g.map(m=>({ tipo:m.tipo, dados:_mkDb(m), numero:m.numero||null, prancha_id:m.prancha_id, cde_documento_id:m.cde_documento_id||null, cde_revisao_id:m.cde_revisao_id||null, pg:m.pg||1, autor_nome:m.autor_nome||'' })), liberar:it.liberar };
   const txt=_mkTextos(g);
   if(it.alvo){
     const i=APTS.findIndex(a=>a.id===it.alvo); if(i<0){ MK_FILA=[]; return; }
@@ -18166,7 +18186,7 @@ window.addEventListener('load',()=>{
   if(EMBED && an && rv){ MK_FIXO=true; MK_AN=null;
     const tenta=async(n)=>{ if(!PRANCHA){ if(n<40) setTimeout(()=>tenta(n+1),500); return; }
       try{ const { data }=await sb.from('analise_marcacao_auria').select('*').eq('analise_id',an).eq('cde_revisao_id',rv); MARCS=(data||[]).filter(m=>m.tipo!=='rastro');
-        const p=LAYERS[0]&&LAYERS[0].prancha; if(p) MARCS.forEach(m=>{ m.prancha_id=p.id; });   // a revisão antiga abre como base aqui
+        const p=LAYERS[0]&&LAYERS[0].prancha; if(p) MARCS.forEach(m=>{ m.prancha_id=p.id; }); MARCS.forEach(_mkIn); _MK_GSIG='';   // a revisão antiga abre como base aqui
         mkRender(); rvAviso(MARCS.length+' marcação(ões) desta revisão (só consulta)'); }catch(e){ console.warn('marcações da revisão:',e); } };
     setTimeout(()=>tenta(0),800);
   }
