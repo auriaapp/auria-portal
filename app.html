@@ -3195,6 +3195,7 @@ async function carregarCdePavs(){
     const { data }=await sb.from('cde_pavimento_auria')
       .select('id,codigo,nome,tipo,ordem,membros').eq('empreendimento_id',EMP.id).eq('ativo',true).order('ordem');
     CDE_PAVS=data||[];
+    if(LAYERS.some(L=>L&&L.visible===false)){ renderPins(); renderDrawings(); renderListaApts(); }   // item 260: a regra do pin usa o cadastro
   }catch(_){ CDE_PAVS=[]; }
 }
 // Rótulo legível do pavimento: "CÓDIGO — Nome" (Grupo … nos grupos).
@@ -5377,11 +5378,46 @@ function _pranchaFocoId(){ const L=LAYERS[FOCO_LI]||LAYERS[0]; return (L&&L.pran
 // Item 122: o pin aparece com a camada da prancha dele visível OU, se essa prancha está na análise
 // (mesmo oculta, alinhada), com alguma camada visível de disciplina PARTICIPANTE do apontamento.
 // Prancha fora da análise não desenha (as coordenadas são de outra folha).
-function _aptDiscVisivel(a){ if(!a) return false; const sg=d=>String((typeof rvSigla==='function'&&rvSigla(d))||d||'').toUpperCase();
+// Item 260: além da disciplina, a camada visível precisa ser de um PAVIMENTO do apontamento: o da prancha do pin
+// ou um dos marcados em Local (grupo vale pelos membros). Código fora do cadastro e sem apelido = não identificado → não filtra.
+const _DOC_PAV=new Map();   // documento → códigos de pavimento (vínculo do upload ou "local" do código)
+let _PAV_ALI=new Map(), _docPavJob=null, _PAV_X={ ref:null, m:new Map() };
+const _pavU=c=>String(c||'').trim().toUpperCase();
+function _pavExp(cods){ if(_PAV_X.ref!==CDE_PAVS) _PAV_X={ ref:CDE_PAVS, m:new Map() };
+  const k=cods.join('|'); let r=_PAV_X.m.get(k); if(r) return r; r=new Set();
+  cods.forEach(c=>{ const acha=x=>(CDE_PAVS||[]).find(p=>_pavU(p.codigo)===x), p=acha(_pavU(c))||acha(_PAV_ALI.get(_pavU(c))||'\u0000'); if(!p) return;
+    r.add(_pavU(p.codigo)); if(p.tipo==='grupo') (p.membros||[]).forEach(m=>r.add(_pavU(m))); });
+  _PAV_X.m.set(k,r); return r; }
+function _docDaCam(L){ const p=L&&L.prancha; return (p&&(p.cde_documento_id||p._refDoc))||null; }
+function _docPavCarregar(){
+  if(_docPavJob) return; const ids=[...new Set(LAYERS.map(_docDaCam).filter(d=>d&&!_DOC_PAV.has(d)))]; if(!ids.length||!EMP) return;
+  const emp=EMP.id;
+  _docPavJob=(async()=>{
+    const loc={}, vin={};
+    try{
+      const [d,v,al]=await Promise.all([ sb.from('cde_documento_auria').select('id,local_txt').in('id',ids),
+        sb.from('cde_documento_pavimento_auria').select('documento_id,cde_pavimento_auria(codigo)').in('documento_id',ids),
+        sb.from('pav_apelido_auria').select('apelido,pavimento').eq('empreendimento_id',emp) ]);
+      (d.data||[]).forEach(r=>{ loc[r.id]=_pavU(r.local_txt); });
+      (v.data||[]).forEach(r=>{ const p=r.cde_pavimento_auria; if(p&&p.codigo) (vin[r.documento_id]=vin[r.documento_id]||[]).push(p.codigo); });
+      if(EMP&&EMP.id===emp){ _PAV_ALI=new Map((al.data||[]).map(r=>[_pavU(r.apelido),_pavU(r.pavimento)])); _PAV_X.ref=null; }
+    }catch(e){ console.warn('pavimento das pranchas:',e); }
+    ids.forEach(i=>_DOC_PAV.set(i, vin[i]||(loc[i]?[loc[i]]:[])));   // falhou = não identificado, sem tentar de novo a cada desenho
+  })().finally(()=>{ _docPavJob=null; renderPins(); try{ renderDrawings(); renderListaApts(); }catch(_){} });
+}
+// null = ainda buscando; [] = não identificado
+function _pavDaCam(L){ const d=_docDaCam(L); if(!d) return []; if(!_DOC_PAV.has(d)){ _docPavCarregar(); return null; } return _DOC_PAV.get(d); }
+function _aptPavNaCam(a,Lp,L){
+  const v=_pavDaCam(L), o=Lp?_pavDaCam(Lp):[]; if(!v||!o) return false;
+  if(v.some(c=>o.includes(c))) return true;                    // mesmo código da prancha do pin
+  const V=_pavExp(v); if(!V.size) return true;                 // camada visível sem pavimento identificado: como antes
+  const A=new Set(_pavExp(o)); _pavExp(aptLocais(a).map(x=>x.cod).filter(Boolean)).forEach(c=>A.add(c));
+  return !A.size || [...V].some(c=>A.has(c)); }
+function _aptDiscVisivel(a,Lp){ if(!a) return false; const sg=d=>String((typeof rvSigla==='function'&&rvSigla(d))||d||'').toUpperCase();
   const ds=new Set(Object.keys(a.participantes||{}).concat(a.disciplina?[a.disciplina]:[]).map(sg).filter(Boolean)); if(!ds.size) return false;
-  return LAYERS.some(L=>L&&L.prancha&&L.visible!==false&&ds.has(sg(L.prancha.disciplina||deduzDisc(L.nome||L.prancha.codigo||'')))); }
-function _pinVisivel(a,pt){ const pid=pt.pid||a.prancha_id, L=LAYERS.find(L=>L&&L.prancha&&L.prancha.id===pid); if(!L) return false; return L.visible!==false || _aptDiscVisivel(a); }
-function _aptPorParticipante(a){ const L=a&&LAYERS.find(L=>L&&L.prancha&&L.prancha.id===a.prancha_id); return !!L && L.visible===false && _aptDiscVisivel(a); }
+  return LAYERS.some(L=>L&&L.prancha&&L.visible!==false&&ds.has(sg(L.prancha.disciplina||deduzDisc(L.nome||L.prancha.codigo||'')))&&_aptPavNaCam(a,Lp,L)); }
+function _pinVisivel(a,pt){ const pid=pt.pid||a.prancha_id, L=LAYERS.find(L=>L&&L.prancha&&L.prancha.id===pid); if(!L) return false; return L.visible!==false || _aptDiscVisivel(a,L); }
+function _aptPorParticipante(a){ const L=a&&LAYERS.find(L=>L&&L.prancha&&L.prancha.id===a.prancha_id); return !!L && L.visible===false && _aptDiscVisivel(a,L); }
 function _aptVisivel(a){ return !!_layerDoApt(a) || _aptPorParticipante(a) || (a.pontos_json||[]).some(pt=>pt.pid && _pinVisivel(a,pt)); }
 function _peerBroadcast(){
   peerCall('__peerEdit', (PIN_EDIT && APT_EDIT) ? { id:APT_EDIT.id, id_num:APT_EDIT.id_num, prioridade:APT_EDIT.prioridade,
@@ -20039,7 +20075,7 @@ async function icCriar(){
 }
 // Guarda o apelido (do empreendimento) quando a pessoa confirma que LZG = LAZ
 async function icApelidos(r){ for(const d of r.docs){ if(d.via!=='apelido'||!d.l||IC.pv.has(d.l)||IC.ali.has(d.l)||!IC.pv.has(r.p)) continue;
-  const { error }=await sb.from('pav_apelido_auria').upsert({ empreendimento_id:EMP.id, apelido:d.l, pavimento:r.p, criado_por:USER.id }); if(error) console.warn('apelido:',error.message); else IC.ali.set(d.l,r.p); } }
+  const { error }=await sb.from('pav_apelido_auria').upsert({ empreendimento_id:EMP.id, apelido:d.l, pavimento:r.p, criado_por:USER.id }); if(error) console.warn('apelido:',error.message); else{ IC.ali.set(d.l,r.p); _PAV_ALI.set(_pavU(d.l),_pavU(r.p)); _PAV_X.ref=null; } } }
 // ── abrir um card ────────────────────────────────────────────────────────────
 async function icAbrir(p){
   const c=icConj(AN_PASTA); if(!c||IC_ABRINDO||RV_AN_ABRINDO) return; let R=icRows(c); if(!R){ await icCarregar(); R=icRows(c); }
