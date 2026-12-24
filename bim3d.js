@@ -4176,7 +4176,7 @@ function fronteirasDosFills(idxs){
 }
 export async function corteArestas(V){
   sumirArestas(V);
-  const C=V.corte; if(!C.plano) return;
+  const C=V.corte, vez=C._vez=(C._vez||0)+1; if(!C.plano) return;
   let L; try{ L=await libsLinha(); }catch(_){ return; }
   if(!V.vivo||!V.corte.plano) return;
   const T=V.THREE;
@@ -4251,7 +4251,7 @@ export async function corteArestas(V){
       }
     }catch(_){}
   }
-  if(!V.vivo||!V.corte.plano) return;
+  if(!V.vivo||!V.corte.plano||C._vez!==vez){ grupo.traverse(o=>{ if(o.geometry)o.geometry.dispose(); if(o.material)o.material.dispose(); }); return; }   // 284: outra leitura começou depois desta
   if(grupo.children.length){
     // A aresta nasce SOBRE o plano, e o recorte vale para o material dela
     // também: na fronteira, ruído numérico faz trechos piscarem.
@@ -4928,7 +4928,7 @@ export async function edRealcar(V, mi, ids){
 //    mover    → dx,dy,dz,giro,cx,cy (metros e graus no IFC), ids
 //    apagar   → ids
 //    duplicar → dx,dy,dz, itens:[{de,k,novo}], _c.itens[i].guid
-//    prisma   → classe,nome,larg,prof,alt,x,y,z,giro, _c.guid
+//    prisma   → classe,nome,larg,prof,alt,x,y,z,giro, _c.guid · pts (284): contorno em metros a partir de (x,y)
 //    pavimentos → pavs:[{guid,nome,novo?,z?,dz?,so_cota?}] (278: nome e cota do andar; dz leva as peças dele)
 //    mover_origem → dx,dy,dz,rot_graus (o "levar ao marco": vale o último)
 //  Coordenadas das operações = metros no IFC ORIGINAL (Z para cima). No Fragments (Y para
@@ -4961,6 +4961,29 @@ function _estMatDeGT(V, gt){ const T=V.THREE, x=new T.Vector3(...gt.xDirection),
   return new T.Matrix4().makeBasis(x,y,z).setPosition(...gt.position); }
 function _estGtDeMat(M){ const e=M.elements; return { position:[e[12],e[13],e[14]], xDirection:[e[0],e[1],e[2]], yDirection:[e[4],e[5],e[6]] }; }
 const _estCrus=(d)=>{ const o={}; for(const [k,v] of Object.entries(d||{})){ if(k[0]==='_'||Array.isArray(v)||!v||typeof v!=='object'||!('value' in v)) continue; o[k]={ value:v.value, type:v.type }; } return o; };
+// 284: contorno de peça poligonal (metros, plano X/Y do IFC). Mesma limpeza e as mesmas recusas do
+// serviço que gera o IFC (ifc-geom.mjs › contornoLimpo). → { pts anti-horário, area, per, erro }
+export function estContorno(pts){
+  const p=[]; for(const q of pts||[]){ const u=p[p.length-1]; if(!u||Math.hypot(q[0]-u[0],q[1]-u[1])>5e-4) p.push([+q[0],+q[1]]); }
+  while(p.length>1&&Math.hypot(p[0][0]-p[p.length-1][0],p[0][1]-p[p.length-1][1])<=5e-4) p.pop();
+  const n=p.length; let a=0, per=0; for(let i=0;i<n;i++){ const q=p[(i+1)%n]; a+=p[i][0]*q[1]-q[0]*p[i][1]; per+=Math.hypot(q[0]-p[i][0],q[1]-p[i][1]); } a/=2;
+  const o=(u,v,w)=>(v[0]-u[0])*(w[1]-u[1])-(v[1]-u[1])*(w[0]-u[0]); let erro='';
+  if(n<3) erro='O contorno precisa de 3 pontos ou mais.'; else if(n>200) erro='No máximo 200 pontos.'; else if(Math.abs(a)<1e-4) erro='O contorno não fecha uma área.';
+  else fora: for(let i=0;i<n;i++) for(let j=i+2;j<n;j++){ if(!i&&j===n-1) continue; const A=p[i],B=p[i+1],C=p[j],D=p[(j+1)%n]; if(o(A,B,C)*o(A,B,D)<0&&o(C,D,A)*o(C,D,B)<0){ erro='O contorno se cruza.'; break fora; } }
+  if(a<0) p.reverse();
+  return { pts:p, area:Math.abs(a), per, erro };
+}
+// Sólido do contorno na origem da peça: IFC (x,y,z) → three (x,z,−y). Com índice e normal por face
+// (o Fragments junta os triângulos do mesmo plano; a ExtrudeGeometry do three vem sem índice).
+function _estGeoPoligono(T, pts, h){
+  const pos=[], nor=[], idx=[], v=(x,y,z,n)=>{ pos.push(x,z,-y); nor.push(n[0],n[2],-n[1]); return pos.length/3-1; };
+  const tri=T.ShapeUtils.triangulateShape(pts.map(p=>new T.Vector2(p[0],p[1])), []);
+  const cima=pts.map(p=>v(p[0],p[1],h,[0,0,1])), baixo=pts.map(p=>v(p[0],p[1],0,[0,0,-1]));
+  for(const [a,b,c] of tri){ idx.push(cima[a],cima[b],cima[c]); idx.push(baixo[a],baixo[c],baixo[b]); }
+  pts.forEach((p,i)=>{ const q=pts[(i+1)%pts.length], L=Math.hypot(q[0]-p[0],q[1]-p[1]), n=[(q[1]-p[1])/L,-(q[0]-p[0])/L,0];
+    const a=v(p[0],p[1],0,n), b=v(q[0],q[1],0,n), c=v(q[0],q[1],h,n), d=v(p[0],p[1],h,n); idx.push(a,b,c, a,c,d); });
+  const g=new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos,3)); g.setAttribute('normal', new T.Float32BufferAttribute(nor,3)); g.setIndex(idx); return g;
+}
 // Aplica pedidos no Editor do Fragments; devolve a faixa do histórico (ini/fim) que eles ocupam.
 export async function estEditar(V, mi, reqs){
   const x=V.modelos[mi], m=x.model, ed=V.fragments.editor;
@@ -5069,8 +5092,10 @@ export async function estOp(V, mi, op, mapa){
     });
   } else if(op.op==='prisma'){
     const H=ed._elementsHelper, w=_estNum(op.larg), d=_estNum(op.prof), h=_estNum(op.alt);
-    const geo=new T.BoxGeometry(w,h,d); geo.translate(w/2,h/2,-d/2);   // canto da base na origem; IFC +Y = −z do three
-    const t1=H.createShell(mid, geo), t2=H.createMaterial(mid, new T.MeshLambertMaterial({ color:0xF28C28 })), t3=H.createLocalTransform(mid, new T.Matrix4());
+    let geo;
+    if(op.pts){ const c=estContorno(op.pts); if(c.erro) throw new Error(c.erro); geo=_estGeoPoligono(T, c.pts, h); }
+    else { geo=new T.BoxGeometry(w,h,d); geo.translate(w/2,h/2,-d/2); }   // canto da base na origem; IFC +Y = −z do three
+    const t1=H.createShell(mid, geo), t2=H.createMaterial(mid, new T.MeshLambertMaterial({ color:0xF28C28, side:T.DoubleSide })), t3=H.createLocalTransform(mid, new T.Matrix4());
     // ids explícitos também para forma/material/posição local: o worker numera os tempIds a partir do maior id
     // do modelo-BASE e colide com peças já criadas no delta ("Local id already exists")
     const nid=await _edProxId(x), tmp=new Map();
