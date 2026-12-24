@@ -1402,7 +1402,7 @@ async function _storeysMapa(V){
   const out=[];
   for(let mi=0; mi<V.modelos.length; mi++){
     const x=V.modelos[mi]; if(!x||!x.model) continue;
-    (await _storeysDoModelo(x.model)).forEach(s=>out.push({ mi, ...s }));
+    (await _storeysDoModelo(x.model)).forEach(s=>{ const nv=x._pavNomes&&x._pavNomes.get(s.id); out.push({ mi, ...s, ...(nv?{ nome:nv, nomeNorm:_norm(nv) }:{}) }); });   // nomes trocados no editor (278)
   }
   V._storeys=out;
   return out;
@@ -4929,6 +4929,7 @@ export async function edRealcar(V, mi, ids){
 //    apagar   → ids
 //    duplicar → dx,dy,dz, itens:[{de,k,novo}], _c.itens[i].guid
 //    prisma   → classe,nome,larg,prof,alt,x,y,z,giro, _c.guid
+//    pavimentos → pavs:[{guid,nome,novo?,z?,dz?,so_cota?}] (278: nome e cota do andar; dz leva as peças dele)
 //    mover_origem → dx,dy,dz,rot_graus (o "levar ao marco": vale o último)
 //  Coordenadas das operações = metros no IFC ORIGINAL (Z para cima). No Fragments (Y para
 //  cima) o ponto fica em: nativo = (x, z, −y) + coordenadas do próprio modelo
@@ -4971,6 +4972,42 @@ export async function estEditar(V, mi, reqs){
   try{ await V.fragments.update(true); }catch(_){}
   return { ini, fim };
 }
+// Caixas (mundo) das peças como estão no Editor: getBoxes/getMergedBox só conhecem o modelo
+// base, então uma peça criada não tem caixa e uma movida volta a do lugar antigo.
+export async function edCaixaEditada(V, mi, ids){
+  const m=V.modelos[mi].model, T=V.THREE, b=new T.Box3(); m.object.updateMatrixWorld(true);
+  for(let i=0;i<ids.length;i+=2000) for(const el of (await V.fragments.editor.getElements(m.modelId, ids.slice(i,i+2000))||[])){
+    const c=el&&el.core; if(!c) continue;
+    for(const s of Object.values(c.samples||{})){ const g=(c.globalTransforms||{})[s.item], l=(c.localTransforms||{})[s.localTransform], r=(c.representations||{})[s.representation]; if(!g||!r||!r.bbox) continue;
+      const M=_estMatDeGT(V,g); if(l) M.multiply(_estMatDeGT(V,l)); M.premultiply(m.object.matrixWorld);
+      const q=Array.isArray(r.bbox)?r.bbox:Object.values(r.bbox); b.union(new T.Box3(new T.Vector3(q[0],q[1],q[2]),new T.Vector3(q[3],q[4],q[5])).applyMatrix4(M)); }
+  }
+  return b;
+}
+// Pavimentos do modelo aberto, um a um (278): [{ id, guid, nome, elev, z, ids }]. ids = peças do
+// andar, com as partes das montagens. z = posição; elev = número gravado no arquivo, que só a
+// conferência do IFC (ifc_meta.storeys) conhece: casada pelo nome e, nos repetidos, pela posição.
+export async function edPavimentos(V, mi, meta){
+  const m=V.modelos[mi].model; let raw=null; try{ raw=await m.getSpatialStructure(); }catch(_){}
+  const P=[]; if(!raw) return P;
+  const junta=(n, acc)=>{ for(const c of (n.children||[])) for(const f of (c.children||[])){ if(String(c.category||'').toUpperCase()==='IFCBUILDINGSTOREY') continue; if(f.localId!=null) acc.push(f.localId); junta(f, acc); } };
+  const anda=(n, cat)=>{ if(String(cat||'').toUpperCase()==='IFCBUILDINGSTOREY' && n.localId!=null){ const ids=[]; junta(n, ids); P.push({ id:n.localId, ids }); }
+    for(const c of (n.children||[])) for(const f of (c.children||[])) anda(f, c.category); };
+  for(const n of (raw.children||[])) anda(n, raw.category);
+  const D=new Map(), ids=P.map(p=>p.id);
+  for(let i=0;i<ids.length;i+=400) (await m.getItemsData(ids.slice(i,i+400),{ attributesDefault:true, relationsDefault:{ attributes:false, relations:false } })||[]).forEach(d=>{ if(d&&d._localId) D.set(d._localId.value,d); });
+  // O conversor troca Elevation pela posição absoluta em metros (replaceStoreyElevation).
+  const de=new Map(); ((meta&&meta.storeys)||[]).forEach(s=>{ const n=String(s.nome||'').trim(); if(!de.has(n)) de.set(n,[]); de.get(n).push(s); });
+  for(const p of P){
+    const d=D.get(p.id)||{}, e=d.Elevation&&d.Elevation.value;
+    p.guid=(d._guid&&d._guid.value)||null; p.nome=String((d.Name&&d.Name.value)||'').trim();
+    p.z=(e==null||!isFinite(+e))?null:+e; p.elev=null;
+    const L=de.get(p.nome); if(!L||!L.length) continue;
+    let k=0; const dist=(s)=> p.z==null||s.z_global==null ? 1e9 : Math.abs(s.z_global-p.z); L.forEach((s,i)=>{ if(dist(s)<dist(L[k])) k=i; });
+    const s=L.splice(k,1)[0]; if(s.z_global!=null) p.z=+s.z_global; if(s.elev!=null) p.elev=+s.elev;
+  }
+  return P;
+}
 // Uma operação de geometria/dados. mapa: id antigo → id novo das peças criadas (a numeração
 // da prévia pode mudar entre aberturas; as operações seguintes são traduzidas por ele).
 export async function estOp(V, mi, op, mapa){
@@ -4978,7 +5015,26 @@ export async function estOp(V, mi, op, mapa){
   const x=V.modelos[mi], m=x.model, ed=V.fragments.editor, mid=m.modelId, T=V.THREE, R=V.FRAGS.EditRequestType;
   if(op.op==='dados'){ const S=await edLerSelecao(V, mi, op.ids||[]); return edAplicar(V, S, op.mud); }
   const K=await _estK(x), reqs=[];
-  if(op.op==='mover'){
+  if(op.op==='pavimentos'){
+    // Peças do andar + as criadas neste estudo dentro dele (x._estPav, anotadas ao criar).
+    const P=new Map((await edPavimentos(V, mi)).map(p=>[p.guid,p])), alvo=op.pavs.filter(q=>P.has(q.guid));
+    if(!alvo.length) throw new Error('pavimento não existe neste modelo');
+    x._estPav=x._estPav||new Map(); x._estPavNome=x._estPavNome||new Map();
+    const mud=alvo.filter(q=>q.novo);
+    if(mud.length){
+      const D=new Map(); for(let i=0;i<mud.length;i+=400) (await m.getItemsData(mud.slice(i,i+400).map(q=>P.get(q.guid).id),{ attributesDefault:true, relationsDefault:{ attributes:false, relations:false } })||[]).forEach(d=>D.set(d._localId.value,d));
+      for(const q of mud){ const id=P.get(q.guid).id, d=D.get(id); if(!d) continue; const data=_estCrus(d); data.Name={ value:q.novo, type:(d.Name&&d.Name.type)||'IFCLABEL' };
+        reqs.push({ type:R.UPDATE_ITEM, localId:id, data:{ category:'IFCBUILDINGSTOREY', guid:q.guid, data } }); }
+    }
+    for(const q of alvo){ if(!q.dz) continue;
+      const ids=[...P.get(q.guid).ids]; for(const [id,g] of x._estPav) if(g===q.guid) ids.push(id);
+      const Tn=_estMat(V, K, 0,0,q.dz, 0,0,0);
+      for(let i=0;i<ids.length;i+=5000) for(const el of (await ed.getElements(mid, ids.slice(i,i+5000))||[])) for(const [gid,gt] of Object.entries((el&&el.core&&el.core.globalTransforms)||{}))
+        reqs.push({ type:R.UPDATE_GLOBAL_TRANSFORM, localId:+gid, data:{ ...gt, ..._estGtDeMat(_estMatDeGT(V,gt).premultiply(Tn)) } });
+    }
+    V._storeys=null;
+    if(!reqs.length) return await estEditar(V, mi, []);   // só o número da cota (ou andar vazio): nada muda na tela
+  } else if(op.op==='mover'){
     const Tn=_estMat(V, K, op.dx,op.dy,op.dz,op.giro,op.cx,op.cy);
     for(const el of await ed.getElements(mid, op.ids))
       for(const [gid,gt] of Object.entries(el.core.globalTransforms)){ const M=_estMatDeGT(V,gt).premultiply(Tn); reqs.push({ type:R.UPDATE_GLOBAL_TRANSFORM, localId:+gid, data:{ ...gt, ..._estGtDeMat(M) } }); }
@@ -4993,6 +5049,7 @@ export async function estOp(V, mi, op, mapa){
     const els=new Map((await ed.getElements(mid, fontes)).map(e=>[e.localId,e]));
     const dados=new Map((await m.getItemsData(fontes,{ attributesDefault:true, relationsDefault:{ attributes:false, relations:false } })).map(d=>[d._localId.value,d]));
     const rel=await m.getRelations(fontes);
+    const PV=await edPavimentos(V, mi), donoDe=(id)=>{ if(x._estPav&&x._estPav.has(id)) return x._estPav.get(id); const p=PV.find(p=>p.ids.includes(id)); return p&&p.guid; };
     const nid=await _edProxId(x), gu=new Map(((op._c&&op._c.itens)||[]).map((c,i)=>[i,c.guid]));
     op.itens.forEach((it,i)=>{
       const el=els.get(it.de), d=dados.get(it.de); if(!el||!d) return;
@@ -5008,7 +5065,7 @@ export async function estOp(V, mi, op, mapa){
       ['IsDefinedBy','ContainedInStructure','HasAssociations','IsTypedBy'].forEach(k=>{ if(Array.isArray(rd[k])&&rd[k].length) dd[k]=[...rd[k]]; });
       if(Object.keys(dd).length) reqs.push({ type:R.CREATE_RELATION, localId:id, data:{ data:dd } });
       if(mapa && it.novo!=null && it.novo!==id) mapa.set(it.novo, id);
-      it.novo=id;
+      it.novo=id; { const pg=(op._c&&op._c.itens&&op._c.itens[i]&&op._c.itens[i].pav_guid)||donoDe(it.de); if(pg) (x._estPav=x._estPav||new Map()).set(id, pg); }
     });
   } else if(op.op==='prisma'){
     const H=ed._elementsHelper, w=_estNum(op.larg), d=_estNum(op.prof), h=_estNum(op.alt);
@@ -5027,7 +5084,7 @@ export async function estOp(V, mi, op, mapa){
     reqs.push({ type:R.CREATE_GLOBAL_TRANSFORM, localId:g, data:{ itemId:id, ..._estGtDeMat(M) } });
     reqs.push({ type:R.CREATE_SAMPLE, localId:nid(), data:{ item:g, material:mat, representation:rep, localTransform:lt } });
     if(mapa && op.novo!=null && op.novo!==id) mapa.set(op.novo, id);
-    op.novo=id;
+    op.novo=id; if(op._c&&op._c.pav_guid) (x._estPav=x._estPav||new Map()).set(id, op._c.pav_guid);
   } else throw new Error('operação desconhecida: '+op.op);
   if(!reqs.length) throw new Error('nada para aplicar');
   return estEditar(V, mi, reqs);

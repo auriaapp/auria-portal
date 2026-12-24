@@ -32,7 +32,7 @@
   #alvCx .bt:disabled{opacity:.5;cursor:default}
   `;
   const esc = s => String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  const NOMES={ dados:'Edição de dados', mover:'Mover', apagar:'Apagar', duplicar:'Duplicar', prisma:'Prisma', mover_origem:'Levar ao marco' };
+  const NOMES={ dados:'Edição de dados', mover:'Mover', apagar:'Apagar', duplicar:'Duplicar', prisma:'Prisma', pavimentos:'Pavimentos', mover_origem:'Levar ao marco' };
   const TOL=0.01;   // 1 cm
   let S=null;
 
@@ -61,6 +61,8 @@
     const deCriado=new Set(criados), base=await idsPorGuid(m, [...usados, ...criados]);
     const algum=usados.some(g=>!deCriado.has(g) && base.has(g));   // algum GlobalId do projetista sobreviveu?
     const pavs=ops.some(l=>l.op.op==='prisma') ? await pavimentos(m) : null;
+    // 278: andares da revisão nova pelo GlobalId (nome e posição de lá); o deslocamento é refeito sobre ela
+    const pv=new Map(); if(ops.some(l=>l.op.op==='pavimentos')) (await S.B3.edPavimentos(S.V, S.V.modelos.findIndex(x=>x.model===m), S.meta)).forEach(p=>pv.set(p.guid,{ nome:p.nome, z:p.z, elev:p.elev }));
     // movimentos da mesma seleção formam uma sequência: onde a peça está na revisão nova diz quantos já foram feitos
     const seq=new Map(); ops.forEach(l=>{ if(l.op.op!=='mover') return; const k=[...l.op.guids].sort().join(); if(!seq.has(k)) seq.set(k,[]); seq.get(k).push(l); });
     const feitos=new Set(), fora=new Set();
@@ -101,9 +103,21 @@
           if(!it.length){ r.sit='falhou'; const u=new Set(ci.map(i=>i.de)); r.txt=[...u].every(g=>deCriado.has(g)) ? 'depende de uma mudança que falhou' : u.size===1 ? `${sel||'a peça'} não existe na ${rev}` : `nenhuma peça de origem existe na ${rev}`; }
           else { if(r.falta.length) r.sit='parcial'; r.txt=`${it.length} de ${tot} cópia${tot===1?'':'s'}`; }
         }
+      } else if(o.op==='pavimentos'){
+        const tot=o.pavs.length, L=[]; let feito=true;
+        for(const q of o.pavs){ const p=pv.get(q.guid); if(!p){ r.falta.push(q.guid); continue; }
+          const n={ guid:q.guid, nome:p.nome }; let muda=false;
+          if(q.novo){ n.novo=q.novo; if(q.novo!==p.nome) muda=true; p.nome=q.novo; }
+          if(q.nova_elev!=null){ if(q.so_cota){ n.z=q.nova_elev; n.so_cota=true; n.de_z=p.elev; if(p.elev==null||Math.abs(p.elev-q.nova_elev)>0.001) muda=true; p.elev=q.nova_elev; }
+            else { n.z=q.nova_elev; n.de_z=p.z; n.dz=+(q.nova_elev-(p.z||0)).toFixed(4); if(Math.abs(n.dz)>0.001) muda=true; p.z=q.nova_elev; } }
+          if(muda) feito=false; L.push(n); }
+        r.tela={ pavs:L, n:L.length };
+        if(!L.length){ r.sit='falhou'; r.txt=tot===1?`o pavimento não existe na ${rev}`:`nenhum dos ${tot} pavimentos existe na ${rev}`; }
+        else if(feito && !r.falta.length){ r.sit='atendida'; r.txt=`já está assim na ${rev}`; }
+        else { if(r.falta.length) r.sit='parcial'; r.txt=`${L.length} de ${tot} pavimento${tot===1?'':'s'}`; if(o.pavs.some(q=>q.nova_elev!=null&&!q.so_cota)) r.aviso=`confira a cota na ${rev}`; }
       } else if(o.op==='prisma'){
         if(base.has(o.guid)){ r.sit='atendida'; r.txt=`já está na ${rev}`; }
-        else { const nv=prox(); novos.set(o.guid, nv); r.tela={ novo:nv }; r.txt='posição do IFC'; if(pavs && !pavs.has(o.pav)) r.aviso=`o pavimento “${o.pav}” não existe na ${rev}: aparece no 3D, mas impede gerar o IFC; apague ou refaça`; }
+        else { const nv=prox(); novos.set(o.guid, nv); r.tela={ novo:nv }; r.txt='posição do IFC'; if(pavs && !pavs.has(o.pav) && ![...pv.values()].some(p=>p.nome===o.pav)) r.aviso=`o pavimento “${o.pav}” não existe na ${rev}: aparece no 3D, mas impede gerar o IFC; apague ou refaça`; }
       } else { r.txt='mesmo deslocamento'; r.aviso=`confira se a ${rev} já veio no marco`; }
       return r;
     });
@@ -146,6 +160,7 @@
     if(S!==meu) return; S.velho=av; S.revVelha=(av&&av.cde_revisao_auria&&av.cde_revisao_auria.revisao)||'revisão anterior';
     try{ const { data:lk }=await sb.rpc('ifc_estudo_links',{ p_estudo:S.estudoId }); S.links=(lk||[]).filter(x=>!x.revogado_em&&new Date(x.expira_em)>new Date()).length; }catch(_){ S.links=0; }
     if(S!==meu) return;
+    if(S.ops.some(l=>l.op.op==='pavimentos')){ const { data:mt }=await sb.from('cde_arquivo_auria').select('ifc_meta').eq('id',S.arq).maybeSingle(); S.meta=mt&&mt.ifc_meta||null; if(S!==meu) return; }
     const aj=await conferir(S.V.modelos[S.mi].model, S.ops, S.rev);
     if(S!==meu) return; S.aj=aj;
     S.cx.querySelector('.hd small').textContent=e.nome; relatorio();
@@ -226,6 +241,6 @@
       document.addEventListener('keydown', tecla, true);
       const meu=S; try{ await ler(); }catch(e){ if(S!==meu) return; S.cx.querySelector('.bd').innerHTML=`<div class="mini">Não conferiu: ${esc(e.message||e)}.</div>`; el('alvLevar').style.display='none'; el('alvFechar').textContent='Fechar'; }
     },
-    conferir:(B3,V,m,ops,rev)=>{ const ant=S; S={ B3, V }; return conferir(m, ops, rev).finally(()=>{ S=ant; }); }   // para testes
+    conferir:(B3,V,m,ops,rev,meta)=>{ const ant=S; S={ B3, V, meta }; return conferir(m, ops, rev).finally(()=>{ S=ant; }); }   // para testes
   };
 })();
